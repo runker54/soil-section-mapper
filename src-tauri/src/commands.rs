@@ -85,37 +85,65 @@ fn build_county(soil: &VectorSrc, base: &crate::builtin::Builtin) -> crate::buil
         let ob = order.get(&b.0).copied().unwrap_or(usize::MAX);
         oa.cmp(&ob).then_with(|| a.0.cmp(&b.0))
     });
-    // 颜色：按土类分组（保持重排顺序），组内面积降序取梯度档（0=最淡…n-1=最浓）
+    // 颜色：按土类分组（保持重排顺序），组内面积降序取梯度档（0=最淡…n-1=最浓）；同步为土属/亚类按面积生成梯度色
     let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
     for (i, item) in list.iter().enumerate() {
         if let Some(g) = groups.iter_mut().find(|(t, _)| *t == item.1) { g.1.push(i); }
         else { groups.push((item.1.clone(), vec![i])); }
     }
-    let mut color_pairs: Vec<(String, String)> = Vec::new();
+    let mut ts_agg: HashMap<(String, String), f64> = HashMap::new();
+    let mut yl_agg: HashMap<(String, String), f64> = HashMap::new();
+    for f in soil.feats.iter() {
+        let tl = f.attrs.get("TL").cloned().unwrap_or_default();
+        let yl = f.attrs.get("YL").cloned().unwrap_or_default();
+        let ts = f.attrs.get("TS").cloned().unwrap_or_default();
+        let area: f64 = f.attrs.get("MJ_M2").and_then(|v| v.trim().parse().ok()).unwrap_or(0.0);
+        if !ts.is_empty() { *ts_agg.entry((tl.clone(), ts)).or_insert(0.0) += area; }
+        if !yl.is_empty() { *yl_agg.entry((tl.clone(), yl)).or_insert(0.0) += area; }
+    }
+    let mut colors: Vec<Value> = Vec::new();
     for (tl, idxs) in &groups {
         let mut sorted = idxs.clone();
         sorted.sort_by(|&a, &b| list[b].2.partial_cmp(&list[a].2).unwrap_or(std::cmp::Ordering::Equal));
         let n = sorted.len();
         for (rank, &i) in sorted.iter().enumerate() {
             let col = crate::builtin::ramp_color(tl, rank, n)
-                .unwrap_or_else(|| base.color_of_ov(&list[i].0, "", "", tl));   // 无推荐色调的土类回退全省色
-            color_pairs.push((list[i].0.clone(), col));
+                .unwrap_or_else(|| base.color_of_level("tz", &list[i].0, "", "", tl));
+            colors.push(json!({"level": "土种", "name": list[i].0, "hex": col}));
+        }
+        // 土属级按面积梯度着色
+        let mut tsl: Vec<(String, f64)> = ts_agg.iter().filter(|((t, _), _)| t == tl).map(|((_, s), &a)| (s.clone(), a)).collect();
+        tsl.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.0.cmp(&b.0)));
+        let nts = tsl.len();
+        for (rank, (nm, _)) in tsl.iter().enumerate() {
+            let col = crate::builtin::ramp_color(tl, rank, nts)
+                .unwrap_or_else(|| base.color_of_level("ts", "", nm, "", tl));
+            colors.push(json!({"level": "土属", "name": nm, "hex": col}));
+        }
+        // 亚类级按面积梯度着色
+        let mut yll: Vec<(String, f64)> = yl_agg.iter().filter(|((t, _), _)| t == tl).map(|((_, s), &a)| (s.clone(), a)).collect();
+        yll.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.0.cmp(&b.0)));
+        let nyl = yll.len();
+        for (rank, (nm, _)) in yll.iter().enumerate() {
+            let col = crate::builtin::ramp_color(tl, rank, nyl)
+                .unwrap_or_else(|| base.color_of_level("yl", "", "", nm, tl));
+            colors.push(json!({"level": "亚类", "name": nm, "hex": col}));
         }
         if let Some(c) = crate::builtin::ramp_color(tl, 2, 5) {
-            color_pairs.push((tl.clone(), c));   // 土类级色（色调中档）
+            colors.push(json!({"level": "土类", "name": tl, "hex": c}));
         }
     }
     let mut codes = Vec::new();
     for (i, item) in list.iter().enumerate() {
         let rec = base.codes.as_array().and_then(|a| a.iter().find(|r| r.get("tz").and_then(|v| v.as_str()) == Some(item.0.as_str())));
+        let gv = |k: &str| rec.and_then(|r| r.get(k)).cloned().unwrap_or(json!(""));
         codes.push(json!({
             "code": (i + 1).to_string(),
             "tz": item.0, "tl": item.1,
-            "yl": rec.and_then(|r| r.get("yl")).cloned().unwrap_or(json!("")),
-            "ts": rec.and_then(|r| r.get("ts")).cloned().unwrap_or(json!("")),
+            "yl": gv("yl"), "ts": gv("ts"),
+            "tl_code": gv("tl_code"), "yl_code": gv("yl_code"), "ts_code": gv("ts_code"),
         }));
     }
-    let colors: Vec<Value> = color_pairs.into_iter().map(|(n, h)| json!({"name": n, "hex": h})).collect();
     crate::builtin::build(json!(codes), json!(colors))
 }
 
@@ -524,11 +552,13 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
     } else {
         blt(&st)
     };
+    let color_level_s = s(&req, "color_level");
+    let color_level = match color_level_s.as_str() { "ts" | "yl" | "tl" => color_level_s.as_str(), _ => "tz" };
     let soil_src = st.soil_src.as_ref().ok_or("未加载土壤图")?;
     struct RawPt { x: f64, y: f64, name: String, no: Option<i64>, keep: bool, admin: String, lith: String }
     let raw_points: Vec<RawPt> = if use_custom {
         st.custom_points.as_ref().map(|v| v.iter().enumerate().map(|(i, (x, y, nm))|
-            RawPt { x: *x, y: *y, name: if nm.is_empty() { format!("点{}", i + 1) } else { nm.clone() }, no: None, keep: true, admin: String::new(), lith: String::new() }
+            RawPt { x: *x, y: *y, name: if nm.is_empty() { format!("地点{}", i + 1) } else { nm.clone() }, no: None, keep: true, admin: String::new(), lith: String::new() }
         ).collect()).ok_or("尚未在地图工作台布点")?
     } else {
         let point_src = st.point_src.as_ref().ok_or("未加载断面点")?;
@@ -591,8 +621,8 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
         let no = rp.no.unwrap_or(i as i64 + 1);
         let name = rp.name.clone();
         let bl = scheme_tbl;
-        let code = bl.code_of_ov(&tz).unwrap_or_default();
-        let color = bl.color_of_ov(&tz, &ts, &yl, &tl);
+        let code = bl.code_of_level(color_level, &tz, &ts, &yl, &tl).unwrap_or_default();
+        let color = bl.color_of_level(color_level, &tz, &ts, &yl, &tl);
         let admin = rp.admin.clone();
         let lith = rp.lith.clone();
         members.push(MPt {
@@ -631,9 +661,9 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
                 let ts = s(r, "ts"); if !ts.is_empty() { mm.ts = ts; }
                 let yl = s(r, "yl"); if !yl.is_empty() { mm.yl = yl; }
                 let tl = s(r, "tl"); if !tl.is_empty() { mm.tl = tl; }
-                mm.color = scheme_tbl.color_of_ov(&mm.tz, &mm.ts, &mm.yl, &mm.tl);
+                mm.color = scheme_tbl.color_of_level(color_level, &mm.tz, &mm.ts, &mm.yl, &mm.tl);
                 if s(r, "code").is_empty() {
-                    if let Some(c) = scheme_tbl.code_of_ov(&mm.tz) { mm.code = c; }
+                    if let Some(c) = scheme_tbl.code_of_level(color_level, &mm.tz, &mm.ts, &mm.yl, &mm.tl) { mm.code = c; }
                 }
             }
             let admin = s(r, "admin"); if !admin.is_empty() { mm.admin = admin; }
@@ -647,16 +677,16 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
         for r in rows {
             let no = match i_opt(r, "no") { Some(v) => v, None => continue };
             if seen.contains(&no) { continue; }
-            let tz = s(r, "tz");
+            let (tl_v, yl_v, ts_v, tz) = (s(r, "tl"), s(r, "yl"), s(r, "ts"), s(r, "tz"));
             let ch_new = to_orig(f_opt(r, "ch_km").unwrap_or(0.0) * 1000.0);
             kept.push(MPt {
                 no,
                 name: s(r, "name"),
                 ch: ch_new,
                 elev: f_opt(r, "elev"),
-                tl: s(r, "tl"), yl: s(r, "yl"), ts: s(r, "ts"), tz: tz.clone(),
-                code: if s(r, "code").is_empty() { scheme_tbl.code_of_ov(&tz).unwrap_or_default() } else { s(r, "code") },
-                color: scheme_tbl.color_of_ov(&tz, &s(r, "ts"), &s(r, "yl"), &s(r, "tl")),
+                code: if s(r, "code").is_empty() { scheme_tbl.code_of_level(color_level, &tz, &ts_v, &yl_v, &tl_v).unwrap_or_default() } else { s(r, "code") },
+                color: scheme_tbl.color_of_level(color_level, &tz, &ts_v, &yl_v, &tl_v),
+                tl: tl_v, yl: yl_v, ts: ts_v, tz,
                 admin: s(r, "admin"), lith: s(r, "lith"), geo: s(r, "geo"),
                 // 新增行只有里程没有坐标：按线上里程补出位置，供地图定位
                 xy: wgs84_of(g, line_epsg, point_at_chainage(&parts, ch_new)),
@@ -720,23 +750,75 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
             "color": m.color, "admin": m.admin, "lith": m.lith, "geo": m.geo,
             "xy": m.xy.map(|v| json!([v.0, v.1])),
         }));
-        // 地貌部位（贵州山间地貌经验划分，自 Python 版 geomorph 移植）
         let mean_e = esum / en;
-        let rel = emax - emin;
-        let base = if mean_e >= 1500.0 { "中山" }
-            else if mean_e >= 1100.0 { "低中山" }
-            else if mean_e >= 800.0 { "丘陵" }
-            else { "河谷" };
-        let pre = if m.tl == "石灰岩土" { "岩溶" }
-            else if m.tl == "水稻土" && rel < 120.0 { "坝子" }
-            else { "侵蚀" };
-        let geo = if m.geo.is_empty() { format!("{}{}", pre, base) } else { m.geo.clone() };
+        let geo = if m.geo.is_empty() {
+            infer_geomorph(&m.tl, &m.ts, &m.tz, &m.lith, e_p, emin, emax, mean_e)
+        } else {
+            m.geo.clone()
+        };
         segs_json.push(json!({
             "x0_km": x0 / 1000.0, "x1_km": x1 / 1000.0,
             "no": m.no, "code": m.code, "tz": m.tz, "ts": m.ts, "yl": m.yl, "tl": m.tl,
             "color": m.color, "admin": m.admin, "lith": m.lith, "geo": geo,
             "emin": emin, "emean": mean_e, "emax": emax,
         }));
+    }
+
+    // ---- 沿线真实土壤带采样（最多 ~240 点，供参考条与按土种变化智能布点使用）----
+    let mut soil_strip_json: Vec<Value> = Vec::new();
+    {
+        let n_all = ch_arr.len();
+        let i_lo = n_ext.min(n_all);
+        let i_hi = n_all.saturating_sub(n_ext).max(i_lo);
+        let span_n = i_hi.saturating_sub(i_lo);
+        if span_n >= 2 {
+            let target_n = span_n.min(240);
+            let mut idxs: Vec<usize> = Vec::with_capacity(target_n);
+            for k in 0..target_n {
+                let idx = i_lo + (k * (span_n - 1)) / (target_n - 1);
+                if idxs.last().copied() != Some(idx) { idxs.push(idx); }
+            }
+            let mut spts: Vec<(f64, f64)> = idxs.iter().map(|&i| dem_pts[i]).collect();
+            let skms: Vec<f64> = idxs.iter().map(|&i| (ch_arr[i] / 1000.0).clamp(0.0, total / 1000.0)).collect();
+            if transform_xy(g, dem.epsg, soil_src.epsg, &mut spts).is_ok() {
+                struct Run { a: f64, b: f64, tl: String, yl: String, ts: String, tz: String, code: String, color: String }
+                let mut runs: Vec<Run> = Vec::new();
+                let total_km = total / 1000.0;
+                for k in 0..spts.len() {
+                    let a = if k == 0 { 0.0 } else { (skms[k - 1] + skms[k]) * 0.5 };
+                    let b = if k + 1 == spts.len() { total_km } else { (skms[k] + skms[k + 1]) * 0.5 };
+                    let (tl, yl, ts, tz, _) = soil_at(soil_src, spts[k].0, spts[k].1)
+                        .unwrap_or_default();
+                    let same_lv = |last: &Run| match color_level {
+                        "tl" => last.tl == tl,
+                        "yl" => last.yl == yl && last.tl == tl,
+                        "ts" => last.ts == ts && last.tl == tl,
+                        _ => last.tz == tz && last.tl == tl,
+                    };
+                    if let Some(last) = runs.last_mut() {
+                        if same_lv(last) {
+                            last.b = b;
+                            continue;
+                        }
+                    }
+                    let code = scheme_tbl.code_of_level(color_level, &tz, &ts, &yl, &tl).unwrap_or_default();
+                    let color = if tz.is_empty() && tl.is_empty() {
+                        "#e2e8f0".to_string()
+                    } else {
+                        scheme_tbl.color_of_level(color_level, &tz, &ts, &yl, &tl)
+                    };
+                    runs.push(Run { a, b, tl, yl, ts, tz, code, color });
+                }
+                for r in runs {
+                    soil_strip_json.push(json!({
+                        "a_km": (r.a * 1000.0).round() / 1000.0,
+                        "b_km": (r.b * 1000.0).round() / 1000.0,
+                        "tl": r.tl, "yl": r.yl, "ts": r.ts, "tz": r.tz,
+                        "code": r.code, "color": r.color,
+                    }));
+                }
+            }
+        }
     }
 
     // ---- 垂直夸张 / 地带界线 ----
@@ -766,9 +848,112 @@ zones_json.push(json!({
         "elev_min": e_min, "elev_max": e_max,
         "y_base": ((e_min - 60.0) / 100.0).floor() * 100.0,
         "ve": ve, "flip": flip,
-        "azimuth": az, "wind": wind8(az),
+        "azimuth": az, "wind": wind8(az), "color_level": color_level,
         "points": pts_json, "segments": segs_json, "zones": zones_json,
+        "soil_strip": soil_strip_json,
     }))
+}
+
+/// 地貌类型预填充：结合地质岩性（石灰岩/白云岩/红层/第四纪红土/冲积物）、
+/// 土壤发生分类指示性（潮土/沼泽土/泥炭土/山地草甸土/燥红土/水稻土）与
+/// 《中国1:100万地貌图制图规范》海拔 × 相对起伏度二维矩阵综合判定。
+fn infer_geomorph(tl: &str, ts: &str, tz: &str, lith: &str, e_p: f64, emin: f64, emax: f64, mean_e: f64) -> String {
+    let rel = (emax - emin).max(0.0);
+    let pos = if rel > 1.0 { ((e_p - emin) / rel).clamp(0.0, 1.0) } else { 0.5 };
+    let is_karst = tl == "石灰岩土"
+        || ts.contains("灰泥") || tz.contains("灰泥")
+        || lith.contains("石灰岩") || lith.contains("白云岩") || lith.contains("碳酸盐") || lith.contains("灰岩");
+    let is_fluvial = tl == "潮土"
+        || ts.contains("潮泥砂") || tz.contains("潮泥砂")
+        || lith.contains("冲积") || lith.contains("湖积");
+    let is_redbed = tl == "紫色土"
+        || ts.contains("紫泥") || tz.contains("紫泥")
+        || ts.contains("红砂") || tz.contains("红砂")
+        || lith.contains("紫色") || lith.contains("红层");
+    let is_redclay = ts.contains("红泥") || tz.contains("红泥")
+        || ts.contains("黄斑") || tz.contains("黄斑")
+        || lith.contains("第四纪红土") || lith.contains("网纹红土");
+
+    match tl {
+        "潮土" => {
+            return if rel < 30.0 && mean_e < 500.0 { "河谷平原" } else { "河谷阶地" }.to_string();
+        }
+        "沼泽土" | "泥炭土" => {
+            return if mean_e >= 1500.0 { "高原沼泽洼地" } else { "湖沼洼地" }.to_string();
+        }
+        "山地草甸土" => {
+            return if mean_e >= 2500.0 { "高山草甸山地" } else { "亚高山山地" }.to_string();
+        }
+        "燥红土" => {
+            return if rel < 80.0 { "干热河谷阶地" } else { "干热河谷斜坡" }.to_string();
+        }
+        "水稻土" => {
+            if rel < 40.0 {
+                return if is_karst { "岩溶坝子" } else if is_fluvial { "河谷平坝" } else { "山间坝子" }.to_string();
+            }
+            if rel < 120.0 {
+                return if is_karst {
+                    if pos < 0.45 { "岩溶坝子" } else { "岩溶谷地" }
+                } else if is_fluvial {
+                    "河谷阶地"
+                } else {
+                    "山间谷地"
+                }.to_string();
+            }
+            return if pos < 0.35 {
+                if is_karst { "岩溶槽谷" } else if is_fluvial { "河谷阶地" } else { "山间谷地" }
+            } else if is_karst {
+                "岩溶谷坡"
+            } else {
+                "山地谷坡"
+            }.to_string();
+        }
+        _ => {}
+    }
+
+    let pre = if is_karst { "岩溶" } else { "侵蚀" };
+    if rel < 30.0 {
+        if is_karst {
+            return if mean_e < 500.0 { "岩溶平原" } else { "岩溶台地" }.to_string();
+        }
+        if is_redclay {
+            return "红土台地".to_string();
+        }
+        return if mean_e >= 1000.0 { "侵蚀台地" } else if mean_e >= 500.0 { "阶地台地" } else { "冲积平原" }.to_string();
+    }
+    if rel < 200.0 {
+        if is_karst {
+            return if mean_e >= 1600.0 && rel >= 120.0 { "岩溶高原丘陵" }
+                else if mean_e < 500.0 { "岩溶低丘" }
+                else { "岩溶丘陵" }.to_string();
+        }
+        if is_redbed {
+            return if mean_e < 500.0 { "红层低丘" } else { "红层丘陵" }.to_string();
+        }
+        if is_redclay && rel < 80.0 {
+            return "红土丘陵".to_string();
+        }
+        return if mean_e >= 1600.0 && rel >= 120.0 { "侵蚀高原丘陵" }
+            else if mean_e < 500.0 { "侵蚀低丘" }
+            else { "侵蚀丘陵" }.to_string();
+    }
+    if rel < 500.0 {
+        let base = if mean_e >= 1800.0 { "中山" }
+            else if mean_e >= 1000.0 { "低中山" }
+            else if mean_e < 600.0 && pos < 0.3 { "河谷" }
+            else { "低山" };
+        return format!("{}{}", pre, base);
+    }
+    if rel < 1000.0 {
+        let base = if mean_e >= 1200.0 { "中山" }
+            else if mean_e >= 800.0 { "低中山" }
+            else { "深切河谷" };
+        return format!("{}{}", pre, base);
+    }
+    let base = if mean_e >= 2500.0 { "高中山" }
+        else if mean_e >= 1000.0 { "中山" }
+        else { "深切峡谷" };
+    format!("{}{}", pre, base)
 }
 
 /// 线 CRS 坐标 → WGS84 经纬度（地图定位断面点用）；线 CRS 未知或变换失败返回 None
@@ -822,7 +1007,7 @@ pub async fn set_custom_points(state: State<'_, SharedState>, mut pts: Vec<(f64,
     let g = get()?;
     let epsg = geo_to_metric(&g, &mut pts, epsg)?;
     let v: Vec<(f64, f64, String)> = pts.into_iter().enumerate()
-        .map(|(i, (x, y))| (x, y, names.get(i).cloned().unwrap_or_else(|| format!("点{}", i + 1))))
+        .map(|(i, (x, y))| (x, y, names.get(i).cloned().unwrap_or_else(|| format!("地点{}", i + 1))))
         .collect();
     let n = v.len();
     state.lock().unwrap().custom_points = Some(v);

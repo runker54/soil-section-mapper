@@ -42,8 +42,8 @@ fn main() {
     // 4 内置表（含覆盖合并逻辑：默认即内置）
     let bt = { let b = soil_section_studio::commands::blt(&st);
         json!({"codes": b.codes.clone(), "colors": b.colors.clone()}) };
-    ck!("builtin_tables", bt["codes"].as_array().unwrap().len() == 1329
-        && bt["colors"].as_array().unwrap().len() == 1505, "");
+    ck!("builtin_tables", bt["codes"].as_array().unwrap().len() == 855
+        && bt["colors"].as_array().unwrap().len() == 1026, "");
 
     // 5 文件模式计算（含界线名称自动配色：color_key 留空，仅名称“黄壤带”）
     let req = json!({
@@ -79,6 +79,44 @@ fn main() {
     let z800 = zones.iter().find(|z| z["elev"] == 800.0).unwrap();
     ck!("界线名称自动配色", z800["color"].as_str().unwrap_or("").starts_with("#") && z800["color"] != "#cccccc",
         &format!("黄壤带 -> {}", z800["color"]));
+    // 沿线真实土壤带采样（soil_strip）
+    {
+        let strip = res["soil_strip"].as_array().unwrap();
+        let tot = res["total_km"].as_f64().unwrap();
+        let ok = strip.len() >= 5
+            && strip.first().unwrap()["a_km"].as_f64().unwrap().abs() < 1e-3
+            && (strip.last().unwrap()["b_km"].as_f64().unwrap() - tot).abs() < 0.05
+            && strip.windows(2).all(|w| (w[0]["b_km"].as_f64().unwrap() - w[1]["a_km"].as_f64().unwrap()).abs() < 0.01)
+            && strip.iter().any(|r| !r["tz"].as_str().unwrap_or("").is_empty());
+        ck!("沿线真实土壤带(soil_strip)", ok, &format!("{} 段，覆盖 0~{:.2} km", strip.len(), tot));
+    }
+    // 色带层级切换：土属(ts) / 亚类(yl) / 土类(tl) 返回对应 GB/T 17296-2009 代码与层级色
+    {
+        let mut r_ts = json!({
+            "sample_interval_m": 50.0, "smoothing": 5, "orientation": "high_left", "ve": null, "line_index": 0,
+            "point_name_field": "地点名称", "point_no_field": "编号",
+            "point_filter": {"mode": "field", "field": "线", "value": "1", "max_dist_m": 600.0},
+            "zones": [], "points_override": [], "color_level": "ts"
+        });
+        let res_ts = compute_impl(&mut st, r_ts.clone()).unwrap();
+        r_ts["color_level"] = json!("yl");
+        let res_yl = compute_impl(&mut st, r_ts).unwrap();
+        let ts_ok = res_ts["points"].as_array().unwrap().iter().all(|p| {
+            let c = p["code"].as_str().unwrap_or("");
+            c.len() >= 4 && p["color"].as_str().unwrap_or("").starts_with('#')
+        });
+        let yl_ok = res_yl["points"].as_array().unwrap().iter().all(|p| {
+            let c = p["code"].as_str().unwrap_or("");
+            c.len() >= 3 && c.len() <= 5 && p["color"].as_str().unwrap_or("").starts_with('#')
+        });
+        let strip_fewer = res_yl["soil_strip"].as_array().unwrap().len() <= res_ts["soil_strip"].as_array().unwrap().len();
+        ck!("色带层级(土属/亚类代码与着色)", ts_ok && yl_ok && strip_fewer,
+            &format!("ts示例={} yl示例={} 土壤带 {}→{} 段",
+                res_ts["points"][0]["code"].as_str().unwrap_or(""),
+                res_yl["points"][0]["code"].as_str().unwrap_or(""),
+                res_ts["soil_strip"].as_array().unwrap().len(),
+                res_yl["soil_strip"].as_array().unwrap().len()));
+    }
 
     // 6 表格覆盖：改地名/海拔、删点、加点
     let pts = res["points"].as_array().unwrap().clone();
@@ -445,8 +483,9 @@ fn main() {
         let contiguous = segs.windows(2).all(|w| (w[0]["x1_km"].as_f64().unwrap() - w[1]["x0_km"].as_f64().unwrap()).abs() < 1e-9);
         ck!("翻转断面(点与地形对齐)", rf["flip"] == true && ps.len() == 3 && worst < 40.0
             && ps[0]["ch_km"].as_f64().unwrap() < ps[2]["ch_km"].as_f64().unwrap()
-            && contiguous && segs[0]["x0_km"].as_f64().unwrap().abs() < 1e-9,
-            &format!("flip={}，{} 点，最大高程偏差 {:.0} m", rf["flip"], ps.len(), worst));
+            && contiguous && segs[0]["x0_km"].as_f64().unwrap().abs() < 1e-9
+            && rf["soil_strip"].as_array().map(|s| s.len() >= 3 && s[0]["a_km"].as_f64().unwrap().abs() < 1e-3).unwrap_or(false),
+            &format!("flip={}，{} 点，最大高程偏差 {:.0} m，土壤带 {} 段", rf["flip"], ps.len(), worst, rf["soil_strip"].as_array().map(|s| s.len()).unwrap_or(0)));
     }
 
     // 8.8 采样间距 > 250 m（长断面为控制点数而调大间距）：此前自适应外延 clamp(2×间距, 500) 因下限 > 上限 panic，

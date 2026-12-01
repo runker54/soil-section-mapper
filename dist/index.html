@@ -9,168 +9,227 @@
   <script src="vendor/maplibre-gl.js"></script>
 </head>
 <body>
-<div id="app">
+<!-- 线性图标库（24 网格 · 线宽 1.75 · 圆头圆角）。用法：<svg class="ic"><use href="#i-名称"/></svg>，小号加 class="sm" -->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+<symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8"/><path d="M7 3v5h8"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+<symbol id="i-gdb" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></symbol>
+<symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+<symbol id="i-import" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></symbol>
+<symbol id="i-table" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M12 3v18"/></symbol>
+<symbol id="i-pencil" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+<symbol id="i-ruler" viewBox="0 0 24 24"><path d="M21.3 8.7 15.3 2.7a1 1 0 0 0-1.4 0L2.7 13.9a1 1 0 0 0 0 1.4l6 6a1 1 0 0 0 1.4 0L21.3 10a1 1 0 0 0 0-1.3Z"/><path d="m7.5 10.5 2 2"/><path d="m10.5 7.5 2 2"/><path d="m13.5 4.5 2 2"/><path d="m4.5 13.5 2 2"/></symbol>
+<symbol id="i-hand" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0"/><path d="M14 10V4a2 2 0 0 0-4 0v2"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-checkc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></symbol>
+<symbol id="i-fit" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M16 3h3a2 2 0 0 1 2 2v3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M21 16v3a2 2 0 0 1-2 2h-3"/></symbol>
+<symbol id="i-locate" viewBox="0 0 24 24"><path d="M7 3H5a2 2 0 0 0-2 2v2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M3 17v2a2 2 0 0 0 2 2h2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+<symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+<symbol id="i-section" viewBox="0 0 24 24"><path d="m3 16 4-6 3 3 4-8 3 5 4-2"/><path d="M3 20h18"/></symbol>
+<symbol id="i-sliders" viewBox="0 0 24 24"><path d="M21 4h-7"/><path d="M10 4H3"/><path d="M21 12h-9"/><path d="M8 12H3"/><path d="M21 20h-5"/><path d="M12 20H3"/><path d="M14 2v4"/><path d="M8 10v4"/><path d="M16 18v4"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></symbol>
+<symbol id="i-pattern" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="m3 9 6-6"/><path d="M3 15 15 3"/><path d="m3 21 18-18"/><path d="M9 21 21 9"/><path d="m15 21 6-6"/></symbol>
+<symbol id="i-layout" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M9.9 4.24A9.1 9.1 0 0 1 12 4c7 0 10 7 10 7a13.2 13.2 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.39-1.61"/><path d="m2 2 20 20"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+<symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></symbol>
+<symbol id="i-chevd" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-chevl" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+<symbol id="i-chevr" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="i-zin" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M11 8v6"/><path d="M8 11h6"/></symbol>
+<symbol id="i-zout" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/><path d="M8 11h6"/></symbol>
+<symbol id="i-swap" viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M21 3l-7 7"/><path d="M8 21H3v-5"/><path d="M3 21l7-7"/></symbol>
+<symbol id="i-split" viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M8 8 4 12l4 4"/><path d="m16 8 4 4-4 4"/></symbol>
+<symbol id="i-merge" viewBox="0 0 24 24"><path d="M8 3v5a4 4 0 0 0 4 4 4 4 0 0 1 4 4v5"/><path d="m12 13-4 4 4 4"/><path d="m12 1 4 4-4 4"/></symbol>
+<symbol id="i-eq" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M4 12h10"/><path d="M4 17h7"/><circle cx="18" cy="16" r="3"/></symbol>
+<symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></symbol>
+<symbol id="i-map" viewBox="0 0 24 24"><path d="M9 3.2v15"/><path d="M15 5.8v15"/><path d="M3 6.6v12.8a1 1 0 0 0 .55.9l4.55 2.3a2 2 0 0 0 1.8 0l4.2-2.1a2 2 0 0 1 1.8 0l3.65 1.8A1 1 0 0 0 21 19.4V6.6a1 1 0 0 0-.55-.9L15.9 3.4a2 2 0 0 0-1.8 0l-4.2 2.1a2 2 0 0 1-1.8 0"/></symbol>
+</svg>
 
-  <!-- 顶部栏 -->
+<div id="app" data-ws="map">
+
+  <!-- 顶栏：品牌 · 三步导航 · 文件/保存/撤销 · 当前工作区唯一的主按钮 -->
   <header class="topbar">
     <div class="brand">
-      <span class="logo"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 21 L12 3 L20 21 H15.5 L12 12 L8.5 21 Z" fill="#E8A56C"/><rect x="4" y="21" width="16" height="1.6" fill="#A8BC82"/></svg></span>
+      <span class="logo"><svg class="ic"><use href="#i-section"/></svg></span>
       <span>土壤断面制图工具 <em>SoilSection Mapper</em></span>
     </div>
+    <nav class="steps" aria-label="工作步骤">
+      <button class="step active" data-step="map" title="第 1 步：装载土壤图与 DEM，在地图上画断面线、布点"><span class="n">1</span>数据与断面线</button>
+      <svg class="steparr"><use href="#i-chevr"/></svg>
+      <button class="step" data-step="studio" title="第 2 步：调整断面图参数与版式，导出成图"><span class="n">2</span>断面图</button>
+      <svg class="steparr"><use href="#i-chevr"/></svg>
+      <button class="step" data-step="review" title="第 3 步：回到地图核对断面点位置，对照影像修改信息"><span class="n">3</span>地图核对</button>
+    </nav>
     <div class="actions">
-      <button id="btnUndo" class="btn" title="撤销 (Ctrl+Z)">↩</button>
-      <button id="btnRedo" class="btn" title="重做 (Ctrl+Y)">↪</button>
-      <span class="sep"></span>
-      <button id="btnProjectSave" class="btn">保存项目</button>
-      <button id="btnProjectOpen" class="btn">打开项目</button>
-      <span class="sep"></span>
-      <button id="btnCompute" class="btn primary">⟳ 生成断面</button>
+      <button class="tbtn ghost" id="btnFileMenu" title="项目文件"><svg class="ic"><use href="#i-folder"/></svg>文件<svg class="ic sm"><use href="#i-chevd"/></svg></button>
+      <button class="tbtn" id="btnProjectSave" title="保存项目（Ctrl+S）"><svg class="ic"><use href="#i-save"/></svg>保存</button>
+      <span class="tsep"></span>
+      <button class="tbtn icon ghost" id="btnUndo" title="撤销 (Ctrl+Z)"><svg class="ic"><use href="#i-undo"/></svg></button>
+      <button class="tbtn icon ghost" id="btnRedo" title="重做 (Ctrl+Y)"><svg class="ic"><use href="#i-redo"/></svg></button>
+      <span class="tsep ws-cta"></span>
+      <button class="tbtn pri ws-map" id="btnCompute" title="选择断面线来源并生成断面图"><svg class="ic"><use href="#i-section"/></svg>生成断面图<svg class="ic sm"><use href="#i-chevr"/></svg></button>
+      <button class="tbtn pri ws-studio" id="btnExportMenu" title="导出断面图与数据"><svg class="ic"><use href="#i-export"/></svg>导出<svg class="ic sm"><use href="#i-chevd"/></svg></button>
     </div>
-    <div id="gdalBadge" class="badge off" title="点击展开 GDAL 设置">GDAL 未初始化</div>
   </header>
 
+  <!-- 第 1 / 3 步共用：侧栏 + 地图（核对模式下侧栏收起，地图占满） -->
   <div class="main">
-    <!-- 侧栏 -->
     <aside class="sidebar" id="sidebar"></aside>
-
-    <!-- 主区 -->
     <section class="center">
-      <!-- 主区：地图工作台（全屏常态） -->
-      <section class="center">
-        <div class="map-toolbar">
-          <label class="mini"><input type="radio" name="mapmode" value="view" checked>浏览</label>
-          <label class="mini"><input type="radio" name="mapmode" value="line">✏ 画断面线</label>
-          <label class="mini"><input type="radio" name="mapmode" value="point">📍 布点</label>
-          <label class="mini"><input type="radio" name="mapmode" value="identify">🔍 识别</label>
-          <label class="mini"><input type="radio" name="mapmode" value="measure">📏 测距</label>
-          <button class="btn small" id="btnFinishDraw" title="结束画线/布点，保存当前剖面编辑">✓ 完成</button>
-          <span class="sep"></span>
-          <button class="btn small" id="btnReviewMap" style="display:none" title="核对断面点：断面点带编号显示，单击可查看位置并修改信息（再点一次退出）">📐 断面核对</button>
-          <button class="btn small" id="btnMapFit">适配视图</button>
-          <button class="btn small" id="btnUndoDraw" title="撤销上一步绘制 (Ctrl+Z)">↩ 撤销</button>
-          <button class="btn small" id="btnMapClear">清空绘制</button>
-          <span class="sep"></span>
-          <span class="mini">沿线等距布点</span>
-          <input id="ptInterval" type="number" value="1" min="0.1" step="0.1" style="width:56px" title="间隔 km"/>
-          <span class="mini">km</span>
-          <button class="btn small" id="btnAutoPts">⚡ 沿线生成</button>
+      <div class="map-toolbar" id="mapToolbar" data-mode="view">
+        <div class="seg" id="mapModeSeg">
+          <label class="seg-opt" title="浏览：滚轮缩放，拖动平移"><input type="radio" name="mapmode" value="view" checked/><svg class="ic"><use href="#i-hand"/></svg>浏览</label>
+          <label class="seg-opt opt-draw" title="画断面线：单击加顶点，双击结束"><input type="radio" name="mapmode" value="line"/><svg class="ic"><use href="#i-pencil"/></svg>画断面线</label>
+          <label class="seg-opt opt-draw" title="布点：在断面线上单击布点（自动吸附到线上）"><input type="radio" name="mapmode" value="point"/><svg class="ic"><use href="#i-pin"/></svg>布点</label>
+          <label class="seg-opt" title="识别：单击图斑查看土类 / 土种 / 高程"><input type="radio" name="mapmode" value="identify"/><svg class="ic"><use href="#i-info"/></svg>识别</label>
+          <label class="seg-opt opt-draw" title="测距：依次单击落点，双击结束"><input type="radio" name="mapmode" value="measure"/><svg class="ic"><use href="#i-ruler"/></svg>测距</label>
         </div>
-        <div style="flex:1;min-height:0;position:relative;overflow:hidden" id="mapWrap">
-          <div id="mapLibre" style="position:absolute;inset:0"></div>
-          <!-- 地图状态提示：浮在右上角，不参与工具栏排版（文字长短变化时地图不再上下跳动） -->
-          <div id="mapStatus">导入土壤图与 DEM 后显示底图</div>
-          <div id="elevLegend" style="display:none"></div>
-          <div id="measureBar" style="display:none"></div>
-          <!-- 断面核对浮动条（回到地图后：切换断面点 / 返回断面图） -->
-          <div id="reviewBar" style="display:none"></div>
-          <div class="empty" id="mapEmpty">
-            <div class="big">🗺</div>
-            <p>在左侧「数据源」组装载土壤图与 DEM<br/>点击「载入并渲染地图」</p>
+        <button class="btn primary tool-draw" id="btnFinishDraw" title="结束画线 / 布点，保存到当前断面（Enter）"><svg class="ic"><use href="#i-check"/></svg>完成</button>
+        <button class="btn tool-point" id="btnAutoPtsToggle" title="按固定间距沿断面线自动布点"><svg class="ic"><use href="#i-pin"/></svg>等距布点<svg class="ic sm"><use href="#i-chevd"/></svg></button>
+        <span class="fill"></span>
+        <button class="btn icon soft" id="btnMapFit" title="缩放到全部"><svg class="ic"><use href="#i-fit"/></svg></button>
+        <button class="btn icon soft opt-draw" id="btnToolbarMore" title="更多"><svg class="ic"><use href="#i-more"/></svg></button>
+      </div>
+      <div style="flex:1;min-height:0;position:relative;overflow:hidden" id="mapWrap">
+        <div id="mapLibre" style="position:absolute;inset:0"></div>
+        <!-- 地图状态提示：浮在底部中间，不参与工具栏排版（文字长短变化时地图不上下跳） -->
+        <div id="mapStatus">导入土壤图与 DEM 后显示底图</div>
+        <div id="elevLegend" style="display:none"></div>
+        <div id="measureBar" style="display:none"></div>
+        <!-- 地图核对浮动条（第 3 步）：切换断面点 / 开关底图 / 返回断面图 -->
+        <div id="reviewBar" style="display:none"></div>
+        <!-- 地图核对信息卡（右侧悬浮，不遮挡断面线与断面点） -->
+        <div id="reviewCard" style="display:none"></div>
+        <div class="empty" id="mapEmpty">
+          <div class="big"><svg class="ic"><use href="#i-map"/></svg></div>
+          <p>在左侧「数据」卡片装载土壤图与 DEM<br/>地图会自动渲染</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 第 2 步：断面工作台（占满顶栏与页脚之间） -->
+  <div id="figModal">
+    <div class="fm-box">
+      <header class="fm-head">
+        <button class="crumb" id="btnBackToMap" title="回到第 1 步：数据与断面线"><svg class="ic sm"><use href="#i-chevl"/></svg>数据与断面线</button>
+        <span class="vsep"></span>
+        <span class="fm-title" id="figTitle"></span>
+        <span class="fill"></span>
+        <button class="btn sm soft" id="btnFigAddPt" title="点亮后单击地形线即可插入新点（也可随时按住 Alt+单击地形线加点）"><svg class="ic sm"><use href="#i-plus"/></svg>图上加点</button>
+        <span class="vsep"></span>
+        <span class="zoomer" title="预览缩放（放大后便于在图上精细调整）：Ctrl+滚轮或触控板双指捏合缩放；放大后用滚动条查看，按住空格或鼠标中键拖动可平移">
+          <button class="btn icon ghost sm" id="figZoomOut" title="缩小"><svg class="ic sm"><use href="#i-zout"/></svg></button>
+          <span id="figZoomPct">适应</span>
+          <button class="btn icon ghost sm" id="figZoomIn" title="放大"><svg class="ic sm"><use href="#i-zin"/></svg></button>
+          <button class="btn icon ghost sm" id="figZoomFit" title="缩放到刚好放进预览区"><svg class="ic sm"><use href="#i-fit"/></svg></button>
+        </span>
+        <span class="vsep"></span>
+        <button class="btn" id="btnReview" title="进入第 3 步：在地图上核对断面点——断面点带编号显示，单击可查看位置并修改信息"><svg class="ic"><use href="#i-map"/></svg>地图核对<svg class="ic sm"><use href="#i-chevr"/></svg></button>
+      </header>
+      <div class="fm-body">
+        <nav class="rail" id="rail" aria-label="断面图设置">
+          <button class="rt" data-tab="params" title="计算参数：垂直夸张、定向、刻度、采样、平滑"><svg class="ic"><use href="#i-sliders"/></svg><span>参数</span></button>
+          <button class="rt" data-tab="elems" title="图面要素：标注、表格行、地带性界线"><svg class="ic"><use href="#i-list"/></svg><span>要素</span></button>
+          <button class="rt" data-tab="deco" title="断面装饰：河流符号、岩性花纹"><svg class="ic"><use href="#i-pattern"/></svg><span>装饰</span></button>
+          <button class="rt" data-tab="layout" title="版式：尺寸、字号、字体、配色"><svg class="ic"><use href="#i-layout"/></svg><span>版式</span></button>
+        </nav>
+        <aside class="fm-side" id="modalSidebar"></aside>
+        <div class="fm-main">
+          <div class="fm-fig">
+            <div class="preview" id="preview">
+              <div class="empty" id="previewEmpty">
+                <div class="big"><svg class="ic"><use href="#i-section"/></svg></div>
+                <p>生成断面图后在此预览</p>
+              </div>
+              <div id="cellBar" style="display:none">
+                <span id="cellBarTitle" style="font-weight:600;color:var(--danger)"></span>
+                <span id="cellBarCell" style="display:inline-flex;align-items:center;gap:6px">
+                  <span class="vsep"></span>
+                  <span class="mini">起</span>
+                  <input id="cellStartKm" type="number" step="0.1" min="0" style="width:58px" title="该格起始里程 km（可直接输入修改）" />
+                  <span class="mini">– 止</span>
+                  <input id="cellEndKm" type="number" step="0.1" min="0" style="width:58px" title="该格终止里程 km（可直接输入修改）" />
+                  <span id="cellWidthKm" class="mini" style="color:var(--accent-dk);font-weight:600"></span>
+                  <span class="vsep"></span>
+                  <span class="mini">左界</span>
+                  <button class="btn icon sm" data-mb="-1" data-side="L" title="左移左边界"><svg class="ic sm"><use href="#i-chevl"/></svg></button>
+                  <button class="btn icon sm" data-mb="1" data-side="L" title="右移左边界"><svg class="ic sm"><use href="#i-chevr"/></svg></button>
+                  <span class="mini">右界</span>
+                  <button class="btn icon sm" data-mb="-1" data-side="R" title="左移右边界"><svg class="ic sm"><use href="#i-chevl"/></svg></button>
+                  <button class="btn icon sm" data-mb="1" data-side="R" title="右移右边界"><svg class="ic sm"><use href="#i-chevr"/></svg></button>
+                  <span class="mini">步长</span>
+                  <input id="cellStep" type="number" step="0.1" min="0.05" max="10" value="0.5" style="width:48px" title="微调步长 km" />
+                </span>
+                <span id="cellBarBand" style="display:none;align-items:center;gap:6px">
+                  <span class="vsep"></span>
+                  <span class="mini">段文字</span>
+                  <input id="bandText" style="width:150px" placeholder="如：低山台地" />
+                  <button class="btn sm" id="bandSplit" title="在段中点拆分为两段"><svg class="ic sm"><use href="#i-split"/></svg>拆分</button>
+                  <button class="btn sm" id="bandMerge" title="与右侧相邻段合并"><svg class="ic sm"><use href="#i-merge"/></svg>合并右段</button>
+                </span>
+                <button class="btn icon sm ghost" id="cellBarClose" title="取消选中"><svg class="ic sm"><use href="#i-x"/></svg></button>
+              </div>
+              <svg id="figure" xmlns="http://www.w3.org/2000/svg"></svg>
+            </div>
+          </div>
+          <div id="fmSplitter" class="fm-splitter" title="上下拖动调节表格区高度"></div>
+          <div class="fm-tabs" id="fmTabs">
+            <div class="bottombar" id="bottombar">
+              <div class="tabs">
+                <button class="tab active" data-tab="points">断面点表格</button>
+                <button class="tab" data-tab="codes">土种编码表</button>
+                <button class="tab" data-tab="log">日志</button>
+                <div class="tabs-tools">
+                  <span class="pane-only" data-pane="points">
+                    <button id="btnAddPoint" class="btn sm soft" title="在线中点新增一个断面点，再改「里程 km」移到目标位置"><svg class="ic sm"><use href="#i-plus"/></svg>新增点</button>
+                    <button id="btnTableAutoPts" class="btn sm soft" title="按固定间距或真实土种变化沿当前断面线自动布点（自绘模式可用）"><svg class="ic sm"><use href="#i-pin"/></svg>等距布点<svg class="ic sm"><use href="#i-chevd"/></svg></button>
+                    <button id="btnPointsMore" class="btn icon sm ghost" title="更多：恢复数据源取值 / 恢复自动格宽"><svg class="ic sm"><use href="#i-more"/></svg></button>
+                  </span>
+                  <span class="pane-only" data-pane="codes">
+                    <input id="codeSearch" placeholder="搜索土种/土属/土类/编号…" />
+                    <span id="codeCount" class="hint"></span>
+                    <button id="btnCodesImport" class="btn sm soft" title="导入用户土种编码/色带 JSON（覆盖内置，着色与编号即时生效）"><svg class="ic sm"><use href="#i-import"/></svg>导入</button>
+                    <button id="btnCodesTpl" class="btn sm soft" title="导出当前全部表为 JSON 模板（可修改后导入）"><svg class="ic sm"><use href="#i-export"/></svg>导出模板</button>
+                    <button id="btnCodesMore" class="btn icon sm ghost" title="更多：恢复内置编码 / 导出编码表"><svg class="ic sm"><use href="#i-more"/></svg></button>
+                  </span>
+                  <button id="btnTabsToggle" class="btn icon sm ghost" title="收起 / 展开底部表格区"><svg class="ic sm"><use href="#i-chevd"/></svg></button>
+                </div>
+              </div>
+              <div class="tabpanes">
+                <div class="pane active" id="pane-points">
+                  <div class="tablewrap"><table id="pointsTable"></table></div>
+                </div>
+                <div class="pane" id="pane-codes">
+                  <div class="tablewrap"><table id="codesTable"></table></div>
+                </div>
+                <div class="pane" id="pane-log"><pre id="logPre"></pre></div>
+              </div>
+            </div>
           </div>
         </div>
-      </section>
+      </div>
     </div>
+  </div>
 
-    <!-- 断面图工作台（弹窗） -->
-    <div id="figModal">
-      <div class="fm-box">
-        <header class="fm-head">
-          <span class="brand-sm">📐 土壤断面工作台</span>
-          <span class="hint" id="figTitle"></span>
-          <span class="fill"></span>
-          <span class="fig-zoom" title="预览缩放（放大后便于在图上精细调整）：Ctrl+滚轮或触控板双指捏合缩放；放大后用滚动条查看，按住空格或鼠标中键拖动可平移">
-            <button class="btn small" id="figZoomOut" title="缩小">－</button>
-            <span id="figZoomPct">适应</span>
-            <button class="btn small" id="figZoomIn" title="放大">＋</button>
-            <button class="btn small" id="figZoomFit" title="缩放到刚好放进预览区">适应</button>
-          </span>
-          <button class="btn small" id="btnCsv2">导出分段 CSV</button>
-          <button class="btn small" id="btnPng2">导出 PNG</button>
-          <span class="sep"></span>
-          <button class="btn small primary" id="btnReview" title="回到地图核对断面点：断面点带编号显示，单击可查看位置并修改信息">🗺 返回地图核对</button>
-        </header>
-                <div class="fm-body">
-          <aside class="fm-side" id="modalSidebar"></aside>
-          <div class="fm-main">
-            <div class="fm-fig">
-              <div class="preview" id="preview">
-                <div class="empty" id="previewEmpty">
-                  <div class="big">📐</div>
-                  <p>生成断面后在此预览</p>
-                </div>
-                <div id="cellBar" style="display:none">
-                  <span id="cellBarTitle" style="font-weight:600;color:#c0392b"></span>
-                  <span id="cellBarCell" style="display:inline-flex;align-items:center;gap:6px">
-                    <span class="sep"></span>
-                    <span class="mini">左边界</span>
-                    <button class="btn small" data-mb="-1" data-side="L">◀ 左移</button>
-                    <button class="btn small" data-mb="1" data-side="L">右移 ▶</button>
-                    <span class="sep"></span>
-                    <span class="mini">右边界</span>
-                    <button class="btn small" data-mb="-1" data-side="R">◀ 左移</button>
-                    <button class="btn small" data-mb="1" data-side="R">右移 ▶</button>
-                    <span class="sep"></span>
-                    <span class="mini">步长 km</span>
-                    <input id="cellStep" type="number" step="0.1" min="0.05" max="10" value="0.5" style="width:52px" />
-                  </span>
-                  <span id="cellBarBand" style="display:none;align-items:center;gap:6px">
-                    <span class="sep"></span>
-                    <span class="mini">段文字</span>
-                    <input id="bandText" style="width:150px" placeholder="如：低山台地" />
-                    <button class="btn small" id="bandSplit" title="在段中点拆分为两段">✂ 拆分</button>
-                    <button class="btn small" id="bandMerge" title="与右侧相邻段合并">⇄ 合并右段</button>
-                  </span>
-                  <button class="btn small" id="cellBarClose" title="取消选中">✕</button>
-                </div>
-                <svg id="figure" xmlns="http://www.w3.org/2000/svg"></svg>
-              </div>
-            </div>
-            <div class="fm-tabs">
-              <div class="bottombar" id="bottombar">
-                <div class="tabs">
-                  <button class="tab active" data-tab="points">断面点表格</button>
-                  <button class="tab" data-tab="codes">土种编码表</button>
-                  <button class="tab" data-tab="log">日志</button>
-                </div>
-                <div class="tabpanes">
-                  <div class="pane active" id="pane-points">
-                    <div class="pane-toolbar">
-                      <button id="btnAddPoint" class="btn small">＋ 新增点</button>
-                      <button id="btnResetPoints" class="btn small">↺ 从数据源重置</button>
-                      <button id="btnAutoBounds" class="btn small">↺ 自动格宽</button>
-                      <span class="hint">删行即从图中移除该点；⠿ 拖行调顺序；拖分段线调格宽；📍 回到地图定位该点</span>
-                    </div>
-                    <div class="tablewrap"><table id="pointsTable"></table></div>
-                  </div>
-                  <div class="pane" id="pane-codes">
-                    <div class="pane-toolbar">
-                      <input id="codeSearch" placeholder="搜索土种/土属/土类/编号…" />
-                      <span id="codeCount" class="hint"></span>
-                      <button class="btn small" id="btnCodesImport" title="导入用户土种编码/色带 JSON（覆盖内置，着色与编号即时生效）">⭳ 导入</button>
-                      <button class="btn small" id="btnCodesTpl" title="导出当前全部表为 JSON 模板（可修改后导入）">⇪ 模板</button>
-                      <button class="btn small" id="btnCodesReset" title="恢复内置编码/色带表">↺ 内置</button>
-                      <button class="btn small" id="btnCodesExport" title="导出当前编码方案表为 CSV（含色值 Hex 与 RGB，Excel 可直接打开）">⇩ 导出编码表</button>
-                    </div>
-                    <div class="tablewrap"><table id="codesTable"></table></div>
-                  </div>
-                  <div class="pane" id="pane-log"><pre id="logPre"></pre></div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-
-<!-- 断面绘图页（弹窗）页脚：状态与断面信息 + 居中版权 -->
-  <footer class="statusbar">
-    <span id="statusLeft">就绪</span>
-    <span id="figCopyright"></span>
-    <span id="statusRight" style="margin-left:auto"></span>
-  </footer>
-
-<!-- 主页页脚：公司版权居中（JS 归位至 #app 末尾） -->
+  <!-- 页脚：三个工作区共用的状态行（最近一条消息 · 版权 · 断面信息 · GDAL） -->
   <footer class="statusbar" id="appFooter">
+    <span id="gdalBadge" class="badge off" title="GDAL 运行时状态">GDAL 未初始化</span>
+    <span id="statusLeft">就绪</span>
     <span id="appCopyright"></span>
+    <span id="statusRight"></span>
   </footer>
 </div>
 <script src="app.js"></script>

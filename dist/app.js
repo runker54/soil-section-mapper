@@ -17,6 +17,11 @@ const SOIL_PROFILES = {
   "潮土":    [["A", "#7d6440", 0.16], ["C", "#bfb49a", 0.84]],
   "泥炭土":  [["O", "#4f4232", 0.30], ["H", "#5d4c37", 0.40], ["G", "#6a8291", 0.30]],
   "水稻土":  [["Ap", "#6d5b3e", 0.18], ["P", "#8a6f52", 0.12], ["W", "#b9a06a", 0.45], ["G", "#6a8291", 0.25]],
+  "棕壤":    [["O", "#554632", 0.06], ["A", "#755c3c", 0.17], ["Bt", "#9e6b3b", 0.52], ["C", "#b3a895", 0.25]],
+  "山地草甸土":[["As", "#4a3e2e", 0.22], ["A", "#68553c", 0.34], ["AC", "#8e7b5e", 0.24], ["C", "#b0a692", 0.20]],
+  "粗骨土":  [["A", "#847052", 0.14], ["AC", "#a69880", 0.24], ["C", "#bdb5a6", 0.62]],
+  "石质土":  [["A", "#847052", 0.14], ["R", "#8f8a7c", 0.86]],
+  "沼泽土":  [["O", "#463b2d", 0.22], ["Ag", "#656d66", 0.26], ["G", "#6a8291", 0.52]],
 };
 const PADDY_VARIANTS = [
   [/潜育/, [["Ap", "#6d5b3e", 0.16], ["P", "#8a6f52", 0.10], ["G", "#5a7484", 0.74]]],
@@ -24,17 +29,54 @@ const PADDY_VARIANTS = [
   [/淹育/, [["Ap", "#6d5b3e", 0.20], ["P", "#8a6f52", 0.12], ["C", "#b8b09a", 0.68]]],
   [/渗育/, [["Ap", "#6d5b3e", 0.18], ["P", "#8a6f52", 0.12], ["We", "#c4ac72", 0.30], ["C", "#b8b09a", 0.40]]],
 ];
-/* 土类 -> 常见母岩/母质（显示行自动填充建议值） */
+/* 土类 -> 默认成土母岩/母质（按三普土壤发生分类体系，补齐全部 14 个土类） */
 const SOIL_PARENT = {
-  "石灰岩土": "石灰岩/白云岩风化物", "紫色土": "紫色砂页岩风化物", "燥红土": "干热河谷老冲积物",
-  "黄壤": "砂页岩风化物", "红壤": "砂页岩/第四纪红土", "黄棕壤": "砂页岩残坡积物",
-  "潮土": "河流冲积物", "水稻土": "冲积/坡积物", "泥炭土": "湖沼沉积物",
+  "石灰岩土": "石灰岩/白云岩风化物",
+  "紫色土": "紫色砂页岩风化物",
+  "黄壤": "砂页岩风化物",
+  "红壤": "砂页岩/第四纪红土",
+  "黄棕壤": "砂页岩残坡积物",
+  "棕壤": "砂页岩/结晶岩残坡积物",
+  "燥红土": "干热河谷砂页岩/老冲积物",
+  "潮土": "河流冲积物",
+  "水稻土": "冲积/坡积物",
+  "沼泽土": "湖沼沉积物",
+  "泥炭土": "泥炭沉积物",
+  "山地草甸土": "高山基岩残坡积物",
+  "粗骨土": "基岩风化残积物",
+  "石质土": "基岩风化残积物",
 };
-/** 母岩母质：土种名中的显式母质词优先（灰泥质/灰泥田 → 石灰岩/白云岩；泥质 → 泥岩/页岩），否则按土类映射 */
-function parentOf(tz, tl) {
-  const n = String(tz || "");
-  if (/灰泥质|灰泥田/.test(n)) return "石灰岩/白云岩风化物";
-  if (/泥质/.test(n)) return "泥岩/页岩风化物";
+/* 三普土属/土种名中的成土母质词根 → 地质母岩母质（按特异性与长词优先，避免「砂泥质」被「泥质」截胡） */
+const SOIL_PARENT_RULES = [
+  [/硅质岩/, "硅质岩风化物"],
+  [/硅质|白粉泥田/, "硅质岩/石英砂岩风化物"],
+  [/灰泥质|灰泥田/, "石灰岩/白云岩风化物"],
+  [/暗泥质|暗泥田/, "玄武岩风化物"],
+  [/麻砂质|麻砂泥田/, "花岗岩风化物"],
+  [/紫泥田|紫泥质/, "紫色砂页岩风化物"],
+  [/红砂质|红砂泥田/, "红色砂页岩风化物"],
+  [/红泥质|红泥田/, "第四纪红土"],
+  [/黄斑泥田|黄斑黏田/, "第四纪网纹红土"],
+  [/潮泥砂田/, "河流冲积物"],
+  [/泥炭土田|泥炭沼泽土/, "泥炭沉积物"],
+  [/砂泥质|泥砂质|砂泥田/, "砂页岩风化物"],
+  [/鳝泥田|泥质/, "泥岩/页岩风化物"],
+];
+/** 母岩母质预填充：综合土种(tz) + 土属(ts) + 亚类(yl) + 土类(tl) 的发生学成土母质指示关系 */
+function parentOf(tz, tl, ts = "", yl = "") {
+  const s = `${tz || ""} ${ts || ""} ${yl || ""}`;
+  // 1) 土属/土种显式母质词根（三普土属按成土母质划分，最为精确）
+  for (const [re, val] of SOIL_PARENT_RULES) {
+    if (re.test(s)) return val;
+  }
+  // 2) 特定土类 + 亚类/土属细分（紫色土钙质分异、潮土石灰性、山地草甸土质地分异）
+  if (tl === "紫色土") return /石灰性/.test(s) ? "钙质紫色砂页岩风化物" : "紫色砂页岩风化物";
+  if (tl === "潮土") return /石灰性/.test(s) ? "钙质河流冲积物" : "河流冲积物";
+  if (tl === "山地草甸土") {
+    if (/砂质/.test(s)) return "高山砂岩残坡积物";
+    if (/黏质/.test(s)) return "高山泥岩/页岩残坡积物";
+    return "高山基岩残坡积物";
+  }
   return SOIL_PARENT[tl] || "";
 }
 /** 断面点表格同号点的字段值（地貌/母岩等：表格有值优先，自动推导兜底） */
@@ -43,7 +85,7 @@ function tblVal(no, key) {
   const v = r && r[key];
   return v == null ? "" : String(v);
 }
-/** 由土种名解析剖面层厚调制（薄/中/厚腐 × 薄/中/厚层） */
+/** 由土种名解析断面层厚调制（薄/中/厚腐 × 薄/中/厚层） */
 function profileSequence(tl, yl, tz) {
   let seq = SOIL_PROFILES[tl];
   if (!seq) return null;
@@ -74,11 +116,11 @@ const S = {
   dem: { path: "", meta: null },
   cfg: {
     lineIndex: 0,
-    sampleStep: 20, extendsM: 0, codeScheme: "province",
+    sampleStep: 20, extendsM: 0, codeScheme: "province", colorLevel: "tz",   // 色带层级：tz=土种 / ts=土属 / yl=亚类 / tl=土类
     axisStep: 0,   // 水平距离轴刻度（km）；0 = 自动（沿用原刻度，放不下时逐级放大到不压盖）
     smoothAuto: true, smoothTol: 40,   // 平滑容差（米）：自动 = 2×采样间距；手动按米数固定（0 = 不平滑）
-    curveRound: 0,   // 曲线圆滑（0~100）：采样点之间按单调 Hermite 拟合圆滑曲线并与折线混合；0 = 折线（原样）
-    deco: decoDefaults(),   // 断面装饰（河流符号 / 岩性花纹填充，各自开关，默认全关）
+    curveRound: 25,  // 曲线圆滑（0~100）：按图面像素尺度圆滑轮廓并细分拟合；0 = 原始折线
+    deco: decoDefaults(),   // 断面装饰（默认开启岩性花纹+下伏未详岩层+表层15%）
     orientation: "high_left", veAuto: true, ve: 10,
     ptNameField: "", ptNoField: "",
     filterMode: "field", filterField: "", filterValue: "", filterDist: 600,
@@ -99,23 +141,24 @@ const S = {
       { key: "tl", label: "土类", on: false, band: true },
       { key: "admin", label: "行政区", on: false, band: true },
     ],
-    show: { names: true, elev: true, zones: true, compass: true, axis: true, elevAxis: true },
-    sourceMode: "draw",   // 断面数据来源：draw=自绘当前剖面 / import=导入线点文件
+    show: { names: true, elev: true, zones: true, compass: true, axis: true, elevAxis: true, segGuides: false, endTags: true, scaleText: true, soilStrip: false, soilStripExport: false },
+    sourceMode: "draw",   // 断面数据来源：draw=自绘当前断面 / import=导入线点文件
     boundsOverride: null,   // 手动分段边界（拖拽产生；null = 自动 maximin）
     labelOffsets: null,     // 地名手动放置偏移 { [no]: {dx,dy} }
     pointerPos: null,       // 方向指针手动位置
     cellSel: null,          // 当前选中格子
     rowBands: null,         // 行级独立分段 { [rowKey]: [{a,b,text},...] }（与土种格不对齐；相邻同值合并初始化）
     bandSel: null,          // 当前选中的行分段 { key, k }
-    layout: { figW: 0, terrainH: 470, topPad: 1.28, stripH: 46, rowH: 58, fontScale: 1, fontScaleScope: "all", terrStyle: "soil", terrBandH: 0, terrBandAuto: true, terrLine: "color", terrLineColor: "#3f3a36", fontFamily: "", fontScope: "all", terr1: "#b0a99f", terr2: "#ccc7be", terr3: "#e5e2db" },
+    layout: { figW: 0, terrainH: 440, topPad: 1.22, stripH: 40, rowH: 52, fontScale: 1, fontScaleScope: "all", terrStyle: "soil", terrBandH: 0, terrBandAuto: true, terrLine: "color", terrLineColor: "#2f2b27", fontFamily: "", fontScope: "all", terr1: "#b0a99f", terr2: "#ccc7be", terr3: "#e5e2db", figTitle: "", endLeft: "", endRight: "" },
   },
   table: [],
   result: null,
   useCustom: false,
-  profiles: [{ id: 1, name: "剖面 1", drawLine: [], drawPts: [] }],
+  profiles: [{ id: 1, name: "断面 1", drawLine: [], drawPts: [] }],
   activeProfile: 1,
   nextProfileId: 2,
-  // 图层面板（QGIS Contents 风格）：固定层 + 导入套层 + 剖面层
+  projPath: "",           // 当前项目文件（「保存」直接写回；「另存为」另选路径）
+  // 图层面板（QGIS Contents 风格）：固定层 + 导入套层 + 断面层
   layerList: [],          // [{id, kind:"base"|"dem"|"soil"|"imp"|"prof", sub, name, visible, fixed, profileId?, impId?, style?}]
   imports: [],            // 导入套 [{id, kind:"line"|"pts", name, path, layer, meta, lines?, points?, config, style}]
   genLineId: "",          // 生成用的导入线套 id
@@ -128,6 +171,111 @@ const S = {
 
 /* ---------------- 工具 ---------------- */
 const $ = (id) => document.getElementById(id);
+/* ---------------- 界面小部件：图标 / 菜单 / 对话框 / 提示条（三个工作区共用一套） ---------------- */
+const ic = (name, cls = "") => `<svg class="ic${cls ? " " + cls : ""}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+let __menuEl = null, __menuAnchor = null;
+/* 下拉菜单：items = [{icon, label, sub, danger, disabled, onClick} | {sep: true} | {title: "…"}]
+   在锚点下方右对齐展开；点外面 / Esc 关闭；再点锚点收起 */
+function openMenu(anchor, items) {
+  if (__menuEl && __menuAnchor === anchor) return closeMenu();
+  closeMenu();
+  const m = document.createElement("div");
+  m.className = "menu";
+  m.innerHTML = items.map((it, i) => it.sep ? '<div class="msep"></div>' : it.title ? `<div class="mt">${esc(it.title)}</div>`
+    : `<button type="button" class="mi${it.danger ? " danger" : ""}" data-i="${i}"${it.disabled ? " disabled" : ""}>${it.icon ? ic(it.icon, "sm") : ""}${esc(it.label)}${it.sub ? `<span class="sub">${esc(it.sub)}</span>` : ""}</button>`).join("");
+  m.querySelectorAll("button.mi").forEach(b => b.onclick = e => { e.stopPropagation(); const it = items[+b.dataset.i]; closeMenu(); if (it.onClick) it.onClick(); });
+  __attachPop(m, anchor);
+}
+/* 带输入框的弹出面板（html 里的控件由调用方自己绑定）；点外面 / Esc 关闭 */
+function openPopover(anchor, html) {
+  if (__menuEl && __menuAnchor === anchor) return closeMenu();
+  closeMenu();
+  const m = document.createElement("div");
+  m.className = "menu"; m.style.padding = "8px 10px";
+  m.innerHTML = html;
+  __attachPop(m, anchor);
+  return m;
+}
+function __attachPop(m, anchor) {
+  document.body.appendChild(m);
+  m.classList.add("open");
+  const r = anchor.getBoundingClientRect();
+  let left = Math.max(8, Math.min(r.right - m.offsetWidth, window.innerWidth - m.offsetWidth - 8));
+  let top = r.bottom + 4;
+  if (top + m.offsetHeight > window.innerHeight - 8) top = Math.max(8, r.top - m.offsetHeight - 4);
+  m.style.left = left + "px"; m.style.top = top + "px";
+  __menuEl = m; __menuAnchor = anchor;
+  setTimeout(() => document.addEventListener("mousedown", __popOutside), 0);
+}
+function __popOutside(e) { if (__menuEl && !__menuEl.contains(e.target) && !(__menuAnchor && __menuAnchor.contains(e.target))) closeMenu(); }
+function closeMenu() {
+  if (!__menuEl) return;
+  __menuEl.remove(); __menuEl = null; __menuAnchor = null;
+  document.removeEventListener("mousedown", __popOutside);
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeMenu(); });
+/* 对话框：确认框 / 输入框 / 选择内容共用。返回 Promise：取消 = null，确定 = onSubmit 的返回值（false = 内容无效、不关闭） */
+function uiDialog({ title, sub = "", body = "", ok = "确定", cancel = "取消", danger = false, sm = true, onSubmit }) {
+  return new Promise(resolve => {
+    const ov = document.createElement("div");
+    ov.className = "ov";
+    ov.innerHTML = `<div class="dlg${sm ? " sm" : ""}" role="dialog" aria-label="${esc(title)}">
+      <div class="dh"><div class="t">${esc(title)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ""}</div>
+      <div class="db">${body}</div>
+      <div class="df"><span class="r"><button type="button" class="btn" data-r="0">${esc(cancel)}</button><button type="button" class="btn ${danger ? "dang" : "primary"} lg" data-r="1">${esc(ok)}</button></span></div></div>`;
+    document.body.appendChild(ov);
+    const done = v => { ov.remove(); resolve(v); };
+    ov.querySelector('[data-r="0"]').onclick = () => done(null);
+    ov.querySelector('[data-r="1"]').onclick = () => { const v = onSubmit ? onSubmit(ov) : true; if (v !== false) done(v); };
+    ov.addEventListener("mousedown", e => { if (e.target === ov) done(null); });
+    ov.addEventListener("keydown", e => {
+      if (e.key === "Escape") done(null);
+      if (e.key === "Enter" && e.target.tagName !== "TEXTAREA" && !e.isComposing) { e.preventDefault(); ov.querySelector('[data-r="1"]').click(); }
+    });
+    const f = ov.querySelector("input, select, textarea");
+    if (f) { f.focus(); if (f.type === "text") f.select(); }
+  });
+}
+const uiConfirm = o => uiDialog({ ...o, onSubmit: () => true }).then(v => v === true);
+const uiPrompt = ({ title, sub = "", label = "", value = "", ok = "确定" }) =>
+  uiDialog({ title, sub, ok, body: `<div class="row"><label>${esc(label)}</label><span class="fill"><input type="text" id="uiPromptIn" value="${esc(value)}"/></span></div>`,
+    onSubmit: ov => { const v = ov.querySelector("#uiPromptIn").value.trim(); return v ? v : false; } });
+/* 底部提示条：可带一个动作（如“撤销”），ms 毫秒后自动消失 */
+let __toastT = null;
+function uiToast(msg, action, onAction, ms = 5000) {
+  let t = $("toast");
+  if (!t) { t = document.createElement("div"); t.id = "toast"; document.body.appendChild(t); }
+  const hide = () => { t.classList.remove("show"); clearTimeout(__toastT); };
+  t.innerHTML = `${ic("checkc")}<span>${esc(msg)}</span>${action ? `<button type="button" class="u">${esc(action)}</button>` : ""}`;
+  const u = t.querySelector(".u");
+  if (u) u.onclick = () => { hide(); onAction(); };
+  t.classList.add("show");
+  clearTimeout(__toastT); __toastT = setTimeout(hide, ms);
+}
+/* ---------------- 工作区：map（第 1 步）/ studio（第 2 步）/ review（第 3 步） ---------------- */
+const WS = ["map", "studio", "review"];
+/* 只管界面：顶栏高亮哪一步、哪个主按钮出现、侧栏是否收起；业务进入/退出由 openFigModal / reviewEnter 等负责 */
+function setWorkspace(ws) {
+  const app = $("app");
+  if (!app) return;
+  app.dataset.ws = ws;
+  const cur = WS.indexOf(ws);
+  app.querySelectorAll(".step").forEach(b => {
+    const i = WS.indexOf(b.dataset.step);
+    b.classList.toggle("active", i === cur);
+    b.classList.toggle("done", i < cur);
+    b.disabled = b.dataset.step === "studio" ? !S.result : b.dataset.step === "review" ? !reviewOrder().length : false;
+    b.querySelector(".n").innerHTML = i < cur ? ic("check") : String(i + 1);
+  });
+  const bc = $("btnCompute");
+  if (bc) bc.disabled = !(S.soil.meta && S.dem.meta);
+}
+/* 步骤条点击：进入某一步（没生成断面图时第 2、3 步不可进） */
+function goStep(step) {
+  if (step === "studio") { if (!S.result) return log("请先生成断面图", "err"); openFigModal(); }
+  else if (step === "review") { if (!reviewOrder().length) return log("请先生成断面图，再进入地图核对", "err"); reviewEnter(REVIEW.last); }
+  else { if ($("figModal").classList.contains("open")) closeFigModal(); if (REVIEW.on) reviewExit(); }
+}
 /* 页脚版权（年份取当前年）：主页页脚归位到 #app 末尾（避开弹窗嵌套），版权居中；
    断面绘图页页脚同样居中展示（绝对定位，不与左右状态信息互相推挤） */
 (function fillCopyright() {
@@ -171,10 +319,13 @@ function log(msg, kind = "info") {
   const t = new Date().toTimeString().slice(0, 8);
   $("logPre").textContent += `[${t}] ${msg}\n`;
   $("logPre").scrollTop = 1e9;
-  if (kind === "err") $("statusLeft").textContent = "✖ " + msg;
+  if (kind === "err") $("statusLeft").textContent = "错误：" + msg;
   else $("statusLeft").textContent = msg;
 }
-function statusRight(txt) { $("statusRight").textContent = txt; }
+function statusRight(txt, isHover = false) {
+  if (!isHover) S.__statusRightBase = txt;
+  $("statusRight").textContent = txt;
+}
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 function contrast(hex) {
@@ -321,7 +472,7 @@ async function useLayerNow(kind) {
       // 坐标系防御：epsg 未知或坐标像投影米制（显示/高程会错位）——明确提示而非静默错绘
       const firstPt = kind === "line" ? (lg.lines || [])[0]?.[0] : (lg.points || [])[0];
       if (!src.meta.epsg) {
-        log(`⚠「${layer}」缺少坐标系定义（.prj）${firstPt && (Math.abs(firstPt[0]) > 360 || Math.abs(firstPt[1]) > 360) ? "，且坐标为投影米制——无法当经纬度使用，请先在 GIS 中为其定义坐标系后重试" : "——将按经纬度处理"}`, "err");
+        log(`注意：「${layer}」缺少坐标系定义（.prj）${firstPt && (Math.abs(firstPt[0]) > 360 || Math.abs(firstPt[1]) > 360) ? "，且坐标为投影米制——无法当经纬度使用，请先在 GIS 中为其定义坐标系后重试" : "——将按经纬度处理"}`, "err");
       }
       const impId = "imp" + (S.nextImpId++);
       const imp = {
@@ -341,6 +492,7 @@ async function useLayerNow(kind) {
       S.imports.push(imp);
       S.layerList.unshift({ id: impId, kind: "imp", sub: imp.kind, name: imp.name, visible: true, fixed: false, impId, style: imp.style });
       if (kind === "line") S.genLineId = impId; else S.genPtsId = impId;
+      src.layers = [];   // 已建成导入套，收起待选图层行（再次点击「导入 ▾」时重新出现）
       log(`导入套已添加：${imp.name}（${imp.kind === "line" ? (imp.lines.length + " 条线") : (imp.points.length + " 个点")}，已设为生成用）`);
       if (ML && S.map.ov) {
         ensureDynamicSource(S.layerList[0]);   // 新导入套置于列表顶部（QGIS：新层在顶）
@@ -363,9 +515,22 @@ async function pickDem() {
   const p = await invoke("dlg_open", { title: "选择 DEM 栅格", filterName: "GeoTIFF", filterExt: "*.tif;*.tiff" });
   if (!p) return;
   S.dem.path = p;
-  S.dem.meta = null;   // 待「载入底图」统一装载
+  S.dem.meta = null;   // 待「载入」统一装载
   buildSidebar();
-  log(`DEM 已选择：${p}（点击「载入并渲染地图」生效）`);
+  if (S.soil.meta) return loadBase(false);   // 土壤图已就绪：选完 DEM 直接渲染地图
+  log("DEM 已选择：装好土壤图后地图会自动渲染");
+}
+/* 装载底图：土壤图（reloadSoil = true 时重新装载，否则沿用已装载的）+ DEM，然后渲染地图 */
+async function loadBase(reloadSoil = true) {
+  if (!S.soil.path || !S.soil.layer) return log("请先选择土壤图文件与图层", "err");
+  if (!S.dem.path) return log("请先选择 DEM 高程文件", "err");
+  try {
+    if (reloadSoil || !S.soil.meta) await useLayerNow("soil");
+    S.dem.meta = await invoke("use_dem", { path: S.dem.path });
+    log(`底图已载入：DEM ${S.dem.meta.xsize}×${S.dem.meta.ysize} · EPSG:${S.dem.meta.epsg ?? "?"}`);
+    buildSidebar();
+    refreshMap();
+  } catch (e) { log("底图载入失败: " + e, "err"); }
 }
 
 /* ---------------- 计算请求 ---------------- */
@@ -374,6 +539,7 @@ function buildReq() {
   return {
     use_custom: !!S.useCustom,
     code_scheme: c.codeScheme || "province",
+    color_level: c.colorLevel || "tz",
     sample_interval_m: +c.sampleStep || 20,
     extend_m: +c.extendsM || 0,
     smooth_tol_m: c.smoothAuto === false ? Math.max(0, +c.smoothTol || 0) : null,   // null = 自动（2×采样间距）
@@ -407,12 +573,12 @@ async function compute(manual = false) {
   if (!ready) {
     if (manual) log(baseReady
       ? (S.cfg.sourceMode === "import"
-        ? "请装载断面线/点（侧栏「导入线/点」）"
-        : `当前剖面「${currentProfile().name}」尚未自绘：请在地图工作台画线布点后点「用作断面并生成」`)
-      : "请先在「数据源」组装载土壤图与 DEM 高程", "err");
+        ? "请先在「导入的线、点文件」卡片导入断面线与断面点"
+        : `断面「${currentProfile().name}」还没有画线布点：请在地图上画断面线、布点后再生成`)
+      : "请先在「数据」卡片装载土壤图与 DEM", "err");
     return;
   }
-  // ---- 数据源指纹：源切换（自绘↔导入、换剖面、换图层/字段）即失效旧表格 ----
+  // ---- 数据源指纹：源切换（自绘↔导入、换断面、换图层/字段）即失效旧表格 ----
   // 否则旧表作为 points_override 会篡改/丢弃新源的同号点（耦合缺陷根源）
   const c2 = S.cfg;
   const srcKey = S.useCustom
@@ -500,7 +666,7 @@ const computeDebounced = debounce(() => compute(false), 420);
 
 /* 用计算结果同步表格（保留人工修改/删除；新增数据点追加） */
 function mergeTable(res) {
-  // 同步语义：以计算结果为基准——新增点追加、消失点删除（换剖面/换来源后表格不残留旧点）；
+  // 同步语义：以计算结果为基准——新增点追加、消失点删除（换断面/换来源后表格不残留旧点）；
   // 已存在的行保留（含人工编辑），并刷新数据侧字段（里程/海拔）
   const byNo = new Map(S.table.map(r => [String(r.no), r]));
   const next = [];
@@ -512,7 +678,7 @@ function mergeTable(res) {
       old.elev = +p.elev.toFixed(1);
       next.push(old);
     } else if (old) {
-      // 数据行：全量刷新（换剖面后同名号是新点——名字/土种等一律以新结果为准）
+      // 数据行：全量刷新（换断面后同名号是新点——名字/土种等一律以新结果为准）
       old.name = p.name;
       old.ch = +p.ch_km.toFixed(3);
       old.elev = +p.elev.toFixed(1);
@@ -562,44 +728,53 @@ function autoMatchFields() {
 /* ---------------- 图层面板（QGIS Contents 风格） ---------------- */
 function initLayerList() {
   // 初始仅影像底图；DEM/土壤图在装载后按需加入（ensureBaseLayerItems），
-  // 剖面/导入套在创建时加入——新图层一律插到列表顶部（QGIS 惯例：列表顶 = 地图顶层）
+  // 断面/导入套在创建时加入——新图层一律插到列表顶部（QGIS 惯例：列表顶 = 地图顶层）
   if (!S.layerList.find(x => x.kind === "base")) {
     S.layerList.unshift({ id: "ly-base", kind: "base", name: "天地图影像", visible: true, fixed: true });
   }
-  // 有线/点的剖面（启动/打开项目）恢复为图层项；空剖面不占图层
+  // 有线/点的断面（启动/打开项目）恢复为图层项；空断面不占图层
   for (const pr of S.profiles) {
     if ((pr.drawLine.length || pr.drawPts.length) && !S.layerList.find(x => x.kind === "prof" && x.profileId === pr.id)) {
       S.layerList.unshift({ id: "lyp-" + pr.id, kind: "prof", name: `${pr.name}（线/点）`, visible: true, fixed: false, profileId: pr.id, style: pr.style || { color: "#ffd400", width: 2.4, size: 6 } });
     }
   }
 }
-/* 侧栏「剖面」统计实时刷新（不重建整个侧栏，避免闪烁/丢焦点） */
+/* 地图模式与工具条同步：单选框 → S.map.mode → 工具条按模式显示工具 → 光标 */
+function applyMapMode() {
+  const r = document.querySelector('input[name=mapmode]:checked');
+  S.map.mode = r ? r.value : "view";
+  const tb = $("mapToolbar");
+  if (tb) tb.dataset.mode = S.map.mode;
+  const cv = ML && ML.map && ML.map.getCanvas();
+  if (cv) cv.style.cursor = (S.map.mode === "view" || S.map.mode === "identify") ? "" : "crosshair";
+  updateDrawPreview(null);
+}
+/* 侧栏「断面」卡片统计实时刷新（不重建整个侧栏，避免闪烁/丢焦点） */
 function updateProfileStat() {
   const pr = currentProfile();
-  const el = document.querySelector("#sidebar .ds-stat");
-  if (el) el.innerHTML = `线 ${pr.drawLine.length} 顶点 · 点 ${pr.drawPts.length} 个<span title="在地图工具栏选择「✏ 画断面线」「📍 布点」绘制，归属当前剖面">ⓘ</span>`;
+  const el = $("profStat");
+  if (el) el.innerHTML = `线 ${pr.drawLine.length} 顶点 · 点 ${pr.drawPts.length} 个<span title="在地图工具条选择「画断面线」「布点」绘制，归属当前断面">${ic("info", "sm")}</span>`;
 }
-/* 「✓ 完成」：结束画线/布点编辑，保存到当前剖面并刷新侧栏统计 */
+/* 「完成」：结束画线/布点编辑，保存到当前断面并刷新侧栏统计 */
 function finishDrawing() {
   const pr = currentProfile();
   S.map.drawing = false;
   const v = document.querySelector('input[name=mapmode][value=view]');
   if (v) v.checked = true;
-  S.map.mode = "view";
-  const cv = ML && ML.map && ML.map.getCanvas();
-  if (cv) cv.style.cursor = "";
+  applyMapMode();
   syncMapToProfile();
   updateDrawSources();
   updateProfileStat();
   if (!pr.drawLine.length && !pr.drawPts.length) {
-    $("mapStatus").textContent = "当前剖面尚无绘制内容";
-    log(`剖面「${pr.name}」尚无线/点，无内容可保存`);
+    $("mapStatus").textContent = "当前断面尚无绘制内容";
+    log(`断面「${pr.name}」尚无线/点，无内容可保存`);
     return;
   }
   $("mapStatus").textContent = `「${pr.name}」编辑已保存：线 ${pr.drawLine.length} 顶点 · 点 ${pr.drawPts.length} 个`;
-  log(`✓ 剖面「${pr.name}」编辑完成并保存（线 ${pr.drawLine.length} 顶点 · 点 ${pr.drawPts.length} 个）`);
+  log(`断面「${pr.name}」编辑完成并保存（线 ${pr.drawLine.length} 顶点 · 点 ${pr.drawPts.length} 个）`);
+  markDirty(true);
 }
-/* 剖面开始绘制时确保其图层项存在（置于顶部） */
+/* 断面开始绘制时确保其图层项存在（置于顶部） */
 function ensureProfileLayerItem(pr) {
   if (S.layerList.find(x => x.kind === "prof" && x.profileId === pr.id)) return;
   S.layerList.unshift({ id: "lyp-" + pr.id, kind: "prof", name: `${pr.name}（线/点）`, visible: true, fixed: false, profileId: pr.id, style: pr.style || { color: "#ffd400", width: 2.4, size: 6 } });
@@ -652,47 +827,64 @@ function layerColorOf(it) {
   if (it.kind === "imp") return st.color || (it.sub === "line" ? "#d40000" : "#1a1a1a");
   return { base: "#8a8f98", dem: "#5c8c3e", soil: "#c8b89a" }[it.kind] || "#888";
 }
+/* 图层行右侧的类型小字 */
+function layerTypeOf(it) {
+  if (it.kind === "base") return "在线";
+  if (it.kind === "dem") return "栅格";
+  if (it.kind === "soil") return S.soil.meta && S.soil.meta.count ? `面 · ${S.soil.meta.count}` : "面";
+  if (it.kind === "prof") { const pr = S.profiles.find(p => p.id === it.profileId); return `线 · ${pr ? pr.drawPts.length : 0} 点`; }
+  const im = S.imports.find(x => x.id === it.impId);
+  return it.sub === "line" ? `线 · ${im ? (im.lines || []).length : 0} 条` : `点 · ${im ? (im.points || []).length : 0} 个`;
+}
 function renderLayerPanel() {
   const host = $("layerList");
   if (!host) return;
   initLayerList();
+  const cnt = document.querySelector('#grpLayers .gcnt');
+  if (cnt) cnt.textContent = S.layerList.length ? String(S.layerList.length) : "";
   host.innerHTML = S.layerList.map((it, i) => {
     const geo = it.kind === "prof" || it.kind === "imp";
     const st = it.style || {};
     const w = st.width || (it.sub === "line" || it.kind === "prof" ? 2.4 : 6);
     const s = st.size || 6;
+    const chip = geo
+      ? `<input type="color" class="ly-color" value="${layerColorOf(it)}" title="调整图层颜色"/>`
+      : `<span class="ly-swatch" style="background:${layerColorOf(it)}" title="底图图层"></span>`;
     return `<div class="ly-row" data-lyid="${it.id}" data-i="${i}">
-      <span class="gripd" title="拖动调整渲染顺序（上层先绘制，位于底部）">⠿</span>
-      <label class="ly-ckbox" title="显示/隐藏"><input type="checkbox" class="ly-ck" ${it.visible ? "checked" : ""}/></label>
-      <input type="color" class="ly-color" value="${layerColorOf(it)}" ${geo ? "" : "disabled"}/>
-      <span class="ly-name" title="双击名称重命名 / 双击空白处展开样式">${esc(it.name)}</span>
-      <button class="btn tiny" data-lyact="zoom" title="缩放到图层">⇱</button>
-      ${geo ? `<button class="btn tiny danger" data-lyact="rm" title="移除图层">✕</button>` : ""}
+      <span class="gripd" title="拖动调整渲染顺序（列表顶部为地图最上层）">${ic("grip")}</span>
+      <button type="button" class="ly-eye${it.visible ? " on" : ""}" data-lyact="eye" title="${it.visible ? "隐藏" : "显示"}">${ic(it.visible ? "eye" : "eyeoff")}</button>
+      ${chip}
+      <span class="ly-name" title="${esc(it.name)}">${esc(it.name)}</span>
+      <span class="ly-type">${layerTypeOf(it)}</span>
+      <span class="ly-acts">
+        <button type="button" class="btn icon ghost sm" data-lyact="zoom" title="定位到图层">${ic("locate", "sm")}</button>
+        <button type="button" class="btn icon ghost sm" data-lyact="more" title="更多">${ic("more", "sm")}</button>
+      </span>
     </div>${geo ? `<div class="ly-style" id="lysty-${it.id}" style="display:none">
       <label>线宽 <input type="number" class="ly-w" min="0.5" max="12" step="0.2" value="${w}"/></label>
       ${it.kind === "prof" || it.sub === "pts" ? `<label>点大小 <input type="number" class="ly-s" min="2" max="20" step="1" value="${s}"/></label>` : ""}
     </div>` : ""}`;
   }).join("");
-  host.querySelectorAll(".ly-ck").forEach(ck => ck.onchange = () => setLayerVisible(ck.closest(".ly-row").dataset.lyid, ck.checked));
   host.querySelectorAll(".ly-color").forEach(inp => inp.oninput = () => setLayerStyle(inp.closest(".ly-row").dataset.lyid, { color: inp.value }));
   host.querySelectorAll(".ly-w").forEach(inp => inp.onchange = () => setLayerStyle(inp.closest(".ly-row").dataset.lyid, { width: +inp.value }));
   host.querySelectorAll(".ly-s").forEach(inp => inp.onchange = () => setLayerStyle(inp.closest(".ly-row").dataset.lyid, { size: +inp.value }));
-  host.querySelectorAll(".ly-name").forEach(nm => nm.ondblclick = () => {
-    const id = nm.closest(".ly-row").dataset.lyid;
+  // 行内操作：平时不占视觉重量，悬停才出现；重命名 / 样式 / 移除收进「更多」菜单
+  host.querySelectorAll("button[data-lyact]").forEach(btn => btn.onclick = e => {
+    e.stopPropagation();
+    const id = btn.closest(".ly-row").dataset.lyid;
     const it = S.layerList.find(x => x.id === id);
     if (!it) return;
-    const st = $("lysty-" + id);
-    if (st) st.style.display = st.style.display === "none" ? "" : "none";
-    if (st && st.style.display === "none") {
-      const n = prompt("图层名称：", it.name);
-      if (n) { it.name = n; renderLayerPanel(); }
-    }
-  });
-  host.querySelectorAll("button[data-lyact]").forEach(btn => btn.onclick = () => {
-    const id = btn.closest(".ly-row").dataset.lyid;
     const act = btn.dataset.lyact;
-    if (act === "zoom") zoomToLayer(id);
-    else if (act === "rm") removeLayerItem(id);
+    if (act === "eye") setLayerVisible(id, !it.visible);
+    else if (act === "zoom") zoomToLayer(id);
+    else if (act === "more") {
+      const geo = it.kind === "prof" || it.kind === "imp";
+      openMenu(btn, [
+        { icon: "pencil", label: "重命名…", onClick: async () => { const n = await uiPrompt({ title: "重命名图层", label: "名称", value: it.name }); if (n) { it.name = n; renderLayerPanel(); } } },
+        ...(geo ? [{ icon: "sliders", label: "样式…", sub: "线宽 / 点大小", onClick: () => { const s2 = $("lysty-" + id); if (s2) s2.style.display = s2.style.display === "none" ? "" : "none"; } }] : []),
+        ...(geo ? [{ sep: true }, { icon: "trash", label: "移除图层", danger: true, onClick: () => removeLayerItem(id) }] : []),
+      ]);
+    }
   });
   // 拖动排序（QGIS 风格）：列表顺序 = 渲染顺序
   bindDragSort(host, ".ly-row", (from, to) => {
@@ -706,6 +898,13 @@ function setLayerVisible(id, vis) {
   const it = S.layerList.find(x => x.id === id);
   if (!it) return;
   it.visible = vis;
+  // 同步侧栏眼睛按钮状态（避免只改地图、图标停在旧状态）
+  const eye = document.querySelector(`#layerList .ly-row[data-lyid="${id}"] .ly-eye`);
+  if (eye) {
+    eye.classList.toggle("on", vis);
+    eye.title = vis ? "隐藏" : "显示";
+    eye.innerHTML = ic(vis ? "eye" : "eyeoff");
+  }
   const ml = ML;
   if (!ml || !ml.map.getLayer) return;
   const map = ml.map, vs = vis ? "visible" : "none";
@@ -783,10 +982,13 @@ function zoomToLayer(id) {
   const lo = Math.min(...xs), hi = Math.max(...xs), la = Math.min(...ys), ha = Math.max(...ys);
   if (isFinite(lo) && isFinite(la)) ML.map.fitBounds([[lo, la], [hi, ha]], { padding: 30 });
 }
-function removeLayerItem(id) {
+async function removeLayerItem(id) {
   const it = S.layerList.find(x => x.id === id);
   if (!it || it.fixed) return;
-  if (!confirm(`移除图层「${it.name}」？`)) return;
+  // 不可撤销的操作：确认对话框说清后果
+  const tip = it.kind === "prof" ? "这个断面会一起删除，它上面画的线 / 点将丢失。"
+    : it.kind === "imp" ? "需要时可重新导入这个文件。" : "需要时可重新装载。";
+  if (!await uiConfirm({ title: `移除图层「${it.name}」？`, body: `<p>${esc(tip)}</p>`, ok: "移除", danger: true })) return;
   const ml = ML;
   if (ml && ml.map.getLayer) {
     layerMapIds(it).forEach(l => ml.map.getLayer(l) && ml.map.removeLayer(l));
@@ -807,16 +1009,22 @@ function removeLayerItem(id) {
   buildSidebar();
   log(`已移除图层「${it.name}」`);
 }
-/* 已装载导入套列表（「导入线/点」组内，点击设置生成用套） */
+/* 已装载导入套列表（「导入的线、点文件」卡片内，点击设置生成用套） */
 function renderImpList() {
   const host = $("impList");
   if (!host) return;
-  if (!S.imports.length) { host.innerHTML = '<div class="ds-file" style="display:block;text-align:center">尚无导入套</div>'; return; }
+  if (!S.imports.length) { host.innerHTML = '<div class="mini" style="text-align:center;padding:6px 0 2px;color:var(--text3)">还没有导入断面线或断面点文件</div>'; return; }
   host.innerHTML = S.imports.map(im => {
     const gen = (im.kind === "line" ? S.genLineId : S.genPtsId) === im.id;
-    return `<div class="imp-row ${gen ? "sel" : ""}" data-iid="${im.id}" title="点击设为生成用${im.kind === "line" ? "线" : "点"}套">
-      <span class="tag">${im.kind === "line" ? "线" : "点"}</span>
+    const n = im.kind === "line" ? (im.lines || []).length : (im.points || []).length;
+    return `<div class="imp-row${gen ? " sel" : ""}" data-iid="${im.id}" title="点击设为生成用的${im.kind === "line" ? "断面线" : "断面点"}">
+      ${ic(/\.gdb$/i.test(im.path || "") ? "gdb" : "file", "sm")}
       <span class="ly-name">${esc(im.name)}</span>${gen ? "<b class=\"gen-tag\">生成用</b>" : ""}
+      <span class="ly-type">${im.kind === "line" ? "线" : "点"} · ${n} ${im.kind === "line" ? "条" : "个"}</span>
+      <span class="ly-acts">
+        <button type="button" class="btn icon ghost sm" data-iact="cfg" title="生成设置：线要素 / 点字段 / 筛选">${ic("sliders", "sm")}</button>
+        <button type="button" class="btn icon ghost sm danger" data-iact="rm" title="移除">${ic("trash", "sm")}</button>
+      </span>
     </div>`;
   }).join("");
   host.querySelectorAll(".imp-row").forEach(r => r.onclick = () => {
@@ -825,17 +1033,25 @@ function renderImpList() {
     if (im.kind === "line") S.genLineId = im.id; else S.genPtsId = im.id;
     renderImpList();
   });
+  host.querySelectorAll("button[data-iact]").forEach(b => b.onclick = e => {
+    e.stopPropagation();
+    const im = S.imports.find(x => x.id === b.closest(".imp-row").dataset.iid);
+    if (!im) return;
+    if (b.dataset.iact === "cfg") { const d = $("advImpConf"); if (d) d.open = true; }
+    else removeLayerItem(im.id);
+  });
 }
 
 /* ---------------- 侧栏 ---------------- */
-function group(title, bodyHtml, open = true, id = "", ok = null) {
+function group(title, bodyHtml, open = true, id = "", ok = null, head = "", cnt = "") {
   // 折叠状态记忆：用户手动展开/折叠后，重建侧栏（导入图层等）不重置
   S.__grp = S.__grp || {};
   const closed = Object.prototype.hasOwnProperty.call(S.__grp, title) ? S.__grp[title] : !open;
-  // ok：就绪状态徽章（null=该组无状态语义，不显示）
+  // ok：就绪状态点（null=该组无状态语义，不显示）；head：卡片头右侧的操作按钮；cnt：标题旁计数
   const state = ok == null ? "" : `<span class="gstate ${ok ? "on" : ""}" title="${ok ? "已就绪" : "待配置"}"></span>`;
+  const cntHtml = cnt !== "" && cnt != null ? `<span class="gcnt">${esc(cnt)}</span>` : "";
   return `<section class="group ${closed ? "closed" : ""}" data-g="${esc(title)}" ${id ? `id="${id}"` : ""}>
-    <div class="ghead"><span class="arrow">▾</span><span class="gtitle">${esc(title)}</span>${state}</div>
+    <div class="ghead"><span class="gtitle">${esc(title)}</span>${cntHtml}<span class="gact">${head}</span>${state}<span class="arrow"></span></div>
     <div class="gbody">${bodyHtml}</div></section>`;
 }
 function selectHtml(id, options, cur) {
@@ -857,60 +1073,41 @@ function buildSidebar() {
   const lineOk = pr0.drawLine.length >= 2 && pr0.drawPts.length >= 1;
   const impOk = !!(S.line.meta && S.points.meta);
   const shortName = (p) => p ? p.split(/[\\/]/).pop() : "";
+  const icoFile = (p) => ic(/\.gdb$/i.test(p || "") ? "gdb" : "file", "sm");
   const fldAuto = [["soilTL", "土类"], ["soilYL", "亚类"], ["soilTS", "土属"], ["soilTZ", "土种"], ["soilAdmin", "行政区"], ["soilLith", "母岩母质"], ["soilGEO", "地貌类型"]];
   const fldHit = fldAuto.filter(([k]) => c[k]).length;
-  const html = [
-    group("图层", `<div id="layerList"></div>`, true),
-
-    ...(S.gdal.ok ? [] : [group(`GDAL 运行时`, `
-      <div class="row"><label>DLL 目录</label>
-        <input type="text" class="fill" id="gdalDir" value="${esc(S.gdal.dir)}" placeholder="含 gdal*.dll 的目录"/>
-        <button class="btn small" id="btnGdalInit">初始化</button></div>`)]),
-
-    group("数据源", `
-      <div class="ds-row" title="土壤类型图（.shp/.gdb），供土种提取与着色">
-        <span class="ds-name">土壤图</span>
-        <button class="btn small" id="pick-soil">文件</button>
-        <button class="btn small" id="pickdir-soil" title="选择 .gdb 目录">GDB</button>
-        <span class="fill">${layerSel("soil")}</span>
-      </div>
-      <div class="ds-row" title="DEM 高程（GeoTIFF）">
-        <span class="ds-name">DEM</span>
-        <button class="btn small" id="pick-dem">文件</button>
-        <span class="ds-file${S.dem.meta ? " ok" : ""}" title="${esc(S.dem.path)}${S.dem.meta ? ` · ${S.dem.meta.xsize}×${S.dem.meta.ysize} · ${S.dem.meta.emin.toFixed(0)}~${S.dem.meta.emax.toFixed(0)} m` : ""}">${S.dem.path ? (shortName(S.dem.path) + (S.dem.meta ? " ✔" : "")) : "未选择"}</span>
-      </div>
-      <button class="btn small primary" id="btnLoadBase" style="width:100%;margin:5px 0 2px">${baseReady ? "↻ 重新载入" : "⭳ 载入并渲染地图"}</button>
+  /* 「数据」卡片：文件胶囊 + 「更换」；选好土壤图层即装载，土壤图与 DEM 都就绪后自动渲染地图 */
+  const soilTitle = esc(S.soil.path) + (S.soil.layer ? " · 图层 " + S.soil.layer : "");
+  const demTitle = esc(S.dem.path) + (S.dem.meta ? ` · ${S.dem.meta.xsize}×${S.dem.meta.ysize} · ${S.dem.meta.emin.toFixed(0)}~${S.dem.meta.emax.toFixed(0)} m` : "");
+  const canLoad = !baseReady && S.soil.path && S.dem.path;
+  const showSoilLayerSel = S.soil.layers.length > 1 || (S.soil.layers.length === 1 && !S.soil.meta);
+  const dataHtml = `
+      <div class="ds-row"><span class="ds-name">土壤图</span>
+        <span class="chipfile${S.soil.meta ? " ok" : ""}" title="${soilTitle}">${icoFile(S.soil.path)}${S.soil.path ? esc(shortName(S.soil.path)) : "未选择"}<span class="sub">${S.soil.layer ? "· " + esc(S.soil.layer) : ""}</span></span>
+        <button type="button" class="btn sm ghost" id="btnSoilReplace" title="更换土壤图或重新载入">${ic("swap", "sm")}更换${ic("chevd", "sm")}</button></div>
+      ${showSoilLayerSel ? `<div class="row sub"><label>图层</label><span class="fill">${layerSel("soil")}</span></div>` : ""}
+      <div class="ds-stat${S.soil.meta ? " ok" : ""}">${S.soil.meta ? `${S.soil.meta.count} 图斑 · EPSG:${S.soil.meta.epsg ?? "?"} · 已装载` : (S.soil.path ? "选好图层后自动装载" : "支持 shp / gdb / gpkg / geojson")}</div>
+      <div class="ds-row"><span class="ds-name">DEM</span>
+        <span class="chipfile${S.dem.meta ? " ok" : ""}" title="${demTitle}">${ic("file", "sm")}${S.dem.path ? esc(shortName(S.dem.path)) : "未选择"}</span>
+        <button type="button" class="btn sm ghost" id="btnDemReplace" title="更换 DEM 文件">${ic("swap", "sm")}更换</button></div>
+      <div class="ds-stat${S.dem.meta ? " ok" : ""}">${S.dem.meta ? `${S.dem.meta.xsize} × ${S.dem.meta.ysize} · ${S.dem.meta.emin.toFixed(0)}~${S.dem.meta.emax.toFixed(0)} m` : (S.dem.path ? "土壤图就绪后自动渲染地图" : "GeoTIFF 栅格")}</div>
+      <div class="row sub" style="margin-top:4px"><label>字段映射</label><span class="mini">${fldHit ? `自动匹配 ${fldHit}/7` : "待匹配"}</span><span class="fill"></span><button type="button" class="btn sm ghost" id="btnFieldToggle">修改</button></div>
       <details class="adv" id="advSoilFields" title="土壤图属性字段映射（装载时自动匹配，可改）">
         <summary>字段映射<span class="adv-tag">${fldHit ? `已匹配 ${fldHit}/7` : "待设置"}</span></summary>
         ${fldAuto.map(([k, t]) => `<div class="row"><label>${t}</label><span class="fill">${selectHtml("sel-soil" + { soilTL: "TL", soilYL: "YL", soilTS: "TS", soilTZ: "TZ", soilAdmin: "AD", soilLith: "LI", soilGEO: "GE" }[k], fopts(S.soil.meta, c[k]), c[k])}</span></div>`).join("")}
-      </details>`, !baseReady, "", baseReady),
-
-    group("剖面（地图绘制）", `
-      <div class="ds-row">
-        <span class="fill">${selectHtml("selProfile", S.profiles.map(pr => ({ v: pr.id, t: `${pr.name}（${pr.drawPts.length} 点）` })), S.activeProfile)}</span>
-        <button class="btn small" id="btnProfileAdd" title="新建剖面">＋</button>
-        <button class="btn small danger" id="btnProfileDel" title="删除当前剖面">✕</button>
-      </div>
-      <button class="btn small" id="btnProfileExport" title="导出当前剖面的断面线与断面点为 GeoJSON（WGS84，可再导入使用）" style="width:100%;margin:4px 0">⇩ 导出断面线/点（GeoJSON）</button>
-      <div class="ds-stat">线 ${pr0.drawLine.length} 顶点 · 点 ${pr0.drawPts.length} 个<span title="在地图工具栏选择「✏ 画断面线」「📍 布点」绘制，归属当前剖面">ⓘ</span></div>`, true, "", lineOk),
-
-    group("导入线/点", `
-      <div class="ds-row" title="断面线文件（.shp/.gdb），装载后成为导入图层">
-        <span class="ds-name">线</span>
-        <button class="btn small" id="pick-line">文件</button>
-        <button class="btn small" id="pickdir-line" title="选择 .gdb 目录">GDB</button>
-        <span class="fill">${layerSel("line")}</span>
-        <button class="btn small primary" id="btnLoadLine" title="装载为新导入图层（可多套并存）">＋</button>
-      </div>
-      <div class="ds-row" title="断面点文件（.shp/.gdb），装载后成为导入图层">
-        <span class="ds-name">点</span>
-        <button class="btn small" id="pick-points">文件</button>
-        <button class="btn small" id="pickdir-points" title="选择 .gdb 目录">GDB</button>
-        <span class="fill">${layerSel("points")}</span>
-        <button class="btn small primary" id="btnLoadPts" title="装载为新导入图层（可多套并存）">＋</button>
-      </div>
-      <details class="adv" id="advImpConf" title="导入属性：线要素 / 点字段 / 点筛选（装载点套前设置）">
-        <summary>线要素与点属性<span class="adv-tag">${S.points.meta ? "已配置" : "待设置"}</span></summary>
+      </details>
+      <button type="button" class="btn sm primary" id="btnLoadBase" title="装载土壤图与 DEM，渲染地图"${canLoad ? ' style="width:100%;justify-content:center;margin-top:6px"' : ' style="display:none"'}>${ic("import", "sm")}载入并渲染地图</button>`;
+  /* 「断面」卡片：断面列表（当前项高亮）+ 新建；行内悬停出现导出 / 删除 */
+  const profRows = S.profiles.map(pr => `<div class="imp-row${pr.id === S.activeProfile ? " sel" : ""}" data-pid="${pr.id}" title="点击切换到这个断面（之后画线、布点都归属它）">
+      ${ic("section", "sm")}<span class="ly-name">${esc(pr.name)}</span><span class="ly-type">${pr.drawPts.length} 点</span>
+      <span class="ly-acts"><button type="button" class="btn icon ghost sm" data-pact="exp" title="导出断面线 / 点">${ic("export", "sm")}</button><button type="button" class="btn icon ghost sm danger" data-pact="del" title="删除断面"${S.profiles.length > 1 ? "" : " disabled"}>${ic("trash", "sm")}</button></span></div>`).join("");
+  const profHtml = profRows + `<div class="ds-stat" id="profStat">线 ${pr0.drawLine.length} 顶点 · 点 ${pr0.drawPts.length} 个<span title="在地图工具条选择「画断面线」「布点」绘制，归属当前断面">${ic("info", "sm")}</span></div>
+      <div class="mini" style="color:var(--text3);padding:4px 6px 0;line-height:1.5">在地图上画断面线、布点，或直接点右上角「生成断面图」。</div>`;
+  /* 「导入的线、点文件」卡片：卡片头「导入」选文件；选好图层后点「导入」建套；生成设置收在折叠区 */
+  const pend = (kind, label, bid) => S[kind].layers.length ? `<div class="ds-row"><span class="ds-name">${label}</span><span class="fill">${layerSel(kind)}</span>
+        <button type="button" class="btn sm soft" id="${bid}" title="把所选图层导入为${label}套（可多套并存）">${ic("import", "sm")}导入</button></div>` : "";
+  const impConf = `<details class="adv" id="advImpConf" title="生成设置：线要素 / 点字段 / 点筛选（用导入的线、点生成时生效）">
+        <summary>生成设置<span class="adv-tag">${S.points.meta ? "已配置" : "待设置"}</span></summary>
         <div class="row" id="lineFeatSel"><label>线要素</label><span class="fill">${
           S.line.meta ? selectHtml("sel-linefeat",
             S.line.meta.lines.map(l => ({ v: l.index, t: `线${l.index + 1} ${l.label ? "· " + l.label : ""} (${l.len_km} km)` })), c.lineIndex) : '<span class="ds-file">待装载</span>'
@@ -918,23 +1115,40 @@ function buildSidebar() {
         <div class="row"><label>编号字段</label><span class="fill">${selectHtml("sel-ptno", fopts(S.points.meta, c.ptNoField), c.ptNoField)}</span></div>
         <div class="row"><label>地名字段</label><span class="fill">${selectHtml("sel-ptname", fopts(S.points.meta, c.ptNameField), c.ptNameField)}</span></div>
         <div class="row"><label>点筛选</label>
-          <label class="mini"><input type="radio" name="fmode" value="field" ${c.filterMode === "field" ? "checked" : ""}/> 按字段</label>
-          <label class="mini"><input type="radio" name="fmode" value="all" ${c.filterMode === "all" ? "checked" : ""}/> 全部投影</label></div>
+          <label class="mini opt"><input type="radio" name="fmode" value="field" ${c.filterMode === "field" ? "checked" : ""}/> 按字段</label>
+          <label class="mini opt"><input type="radio" name="fmode" value="all" ${c.filterMode === "all" ? "checked" : ""}/> 全部投影</label></div>
         <div class="row" id="fmodeFieldRow"><label>字段/值</label>
           <span class="fill">${selectHtml("sel-ffield", fopts(S.points.meta, c.filterField), c.filterField)}</span>
           <input type="text" id="fvalue" value="${esc(c.filterValue)}" style="width:80px" placeholder="值"/></div>
         <div class="row" id="fmodeAllRow" style="display:none"><label>距离 m</label>
           <input type="number" id="fdist" value="${c.filterDist}"/></div>
-      </details>
-      <div id="impList"></div>`, false, "", impOk),
+      </details>`;
+  const impHtml = pend("line", "断面线", "btnLoadLine") + pend("points", "断面点", "btnLoadPts") + `<div id="impList"></div>` + (S.imports.length ? impConf : "");
 
+  const html = [
+    group("图层", `<div id="layerList"></div>`, true, "grpLayers", null, "", S.layerList.length || ""),
+
+    ...(S.gdal.ok ? [] : [group(`GDAL 运行时`, `
+      <div class="row"><label>DLL 目录</label>
+        <input type="text" class="fill" id="gdalDir" value="${esc(S.gdal.dir)}" placeholder="含 gdal*.dll 的目录"/>
+        <button type="button" class="btn sm" id="btnGdalInit">初始化</button></div>`)]),
+
+    group("数据", dataHtml, true, "", baseReady),
+
+    group("断面", profHtml, true, "", lineOk, `<button type="button" class="btn sm soft" id="btnProfileAdd">${ic("plus", "sm")}新建断面</button>`, S.profiles.length),
+
+    group("导入的线、点文件", impHtml, !!S.imports.length, "", impOk, `<button type="button" class="btn sm soft" id="btnImportMenu">${ic("import", "sm")}导入${ic("chevd", "sm")}</button>`, S.imports.length || ""),
   ];
+
+  /* 工作台侧栏：四个页签面板（参数 / 要素 / 装饰 / 版式），一屏只看一组；地带性界线并入「要素」 */
+  if (!S.__railTab) S.__railTab = "params";
+  const rowsShown = c.rows.filter(r => r.on).length;
   const modalHtml = [
-    group("断面参数", `
+    ["params", group("断面参数", `
       <div class="row"><label>垂直夸张</label>
-        <label class="mini"><input type="radio" name="ve" value="auto" ${c.veAuto ? "checked" : ""}/> 自动</label>
-        <label class="mini"><input type="radio" name="ve" value="man" ${!c.veAuto ? "checked" : ""}/> 手动</label>
-        <input type="number" id="cfgVe" value="${c.ve}" ${c.veAuto ? "disabled" : ""}/></div>
+        <label class="mini opt"><input type="radio" name="ve" value="auto" ${c.veAuto ? "checked" : ""}/>自动</label>
+        <label class="mini opt"><input type="radio" name="ve" value="man" ${!c.veAuto ? "checked" : ""}/>手动</label>
+        <input type="number" id="cfgVe" class="fill" value="${c.ve}" ${c.veAuto ? "disabled" : ""}/></div>
       <div class="row"><label>断面定向</label><span class="fill">${selectHtml("cfgOri", [
         { v: "high_left", t: "左高右低（默认）" }, { v: "high_right", t: "左低右高" }, { v: "as_line", t: "按线方向" }], c.orientation)}</span></div>
       <div class="row"><label title="水平距离轴每格代表的距离（刻度单位）。自动：断面越长刻度越大，保证数字不互相压盖">距离刻度</label><span class="fill">${selectHtml("cfgAxisStep", [
@@ -945,14 +1159,15 @@ function buildSidebar() {
       <div class="row"><label>采样间距 m</label><input type="number" id="cfgStep" value="${c.sampleStep}" min="1"/><span class="mini">越小越精细</span></div>
       <div class="row"><label>两端外延 m</label><input type="number" id="cfgExt" value="${c.extendsM}" min="0" title="0 = 按线长自适应（每端1%，上限500m，超出DEM范围自动收缩）"/><span class="mini">0=自适应</span></div>
       <div class="row"><label title="参与平均的两侧范围（米），与采样间距无关。自动 = 2×采样间距（随采样间距联动）；手动 = 固定米数，0 表示不平滑">平滑容差 m</label>
-        <label class="mini opt"><input type="radio" name="sm" value="auto" ${c.smoothAuto !== false ? "checked" : ""}/> 自动</label>
-        <label class="mini opt"><input type="radio" name="sm" value="man" ${c.smoothAuto === false ? "checked" : ""}/> 手动</label>
+        <label class="mini opt"><input type="radio" name="sm" value="auto" ${c.smoothAuto !== false ? "checked" : ""}/>自动</label>
+        <label class="mini opt"><input type="radio" name="sm" value="man" ${c.smoothAuto === false ? "checked" : ""}/>手动</label>
         <input type="number" id="cfgSmooth" class="fill" value="${c.smoothTol ?? 40}" min="0" ${c.smoothAuto !== false ? "disabled" : ""}/></div>
       <div class="row"><label title="采样点之间连线的圆滑程度：0 = 直线连接；越大越接近拟合的圆滑曲线（曲线经过每个采样点、不会冲出采样点范围）。只改变线条画法，不改变采样高程">曲线圆滑</label>
         <input type="range" id="cfgCurve" min="0" max="100" step="1" value="${c.curveRound || 0}"/>
-        <input type="number" class="lay-num" id="cfgCurveN" min="0" max="100" step="1" value="${c.curveRound || 0}" style="width:62px"/><span class="mini lay-unit">%</span></div>`, true),
+        <input type="number" class="lay-num" id="cfgCurveN" min="0" max="100" step="1" value="${c.curveRound || 0}"/><span class="mini lay-unit">%</span></div>
+      <div class="panel-foot"><span class="mini"></span><button type="button" class="btn sm ghost" id="btnParamsReset" title="将计算参数恢复为默认值">${ic("reset", "sm")}恢复默认</button></div>`, true)],
 
-    group("制图要素", `
+    ["elems", group("制图要素", `
       <div class="chips">
         <label class="chip"><input type="checkbox" id="showNames" ${c.show.names ? "checked" : ""}/>地名</label>
         <label class="chip"><input type="checkbox" id="showElev" ${c.show.elev ? "checked" : ""}/>高程</label>
@@ -960,36 +1175,50 @@ function buildSidebar() {
         <label class="chip"><input type="checkbox" id="showCompass" ${c.show.compass ? "checked" : ""}/>指针</label>
         <label class="chip"><input type="checkbox" id="showAxis" ${c.show.axis ? "checked" : ""}/>距离轴</label>
         <label class="chip"><input type="checkbox" id="showElevAxis" ${c.show.elevAxis ? "checked" : ""}/>高程轴</label>
+        <label class="chip" title="在各土种分段界线处画从地形到距离轴的细虚垂线"><input type="checkbox" id="showSegGuides" ${c.show.segGuides ? "checked" : ""}/>土种垂线</label>
+        <label class="chip" title="在图框左上/右上角标注断面端点代号与方位（如 A (西南) — A' (东北)）"><input type="checkbox" id="showEndTags" ${c.show.endTags ? "checked" : ""}/>端点方位</label>
+        <label class="chip" title="在图底标注水平比例尺、垂直比例尺与垂直夸张倍数"><input type="checkbox" id="showScaleText" ${c.show.scaleText ? "checked" : ""}/>比例尺注记</label>
+        <label class="chip" title="在距离轴下方叠加沿断面线真实采样的土壤图斑色带，便于对照核查与调界"><input type="checkbox" id="showSoilStrip" ${c.show.soilStrip ? "checked" : ""}/>真实土壤带</label>
       </div>
-      <div class="mini" style="margin:2px 0 6px">下方表格行：勾选显示 · ⠿ 拖动排序（“土种编号”渲染于色带内）</div>
-      <div class="rows-list" id="rowsList">${c.rows.map((r, i) => rowItemHtml(r, i)).join("")}</div>`, true),
-
-    group("地带性界线", `
+      ${c.show.soilStrip ? `<div class="row" style="margin:4px 0 2px"><label class="mini opt" title="默认仅在预览区作参考（导出自动隐藏），勾选后一并写入 PNG/SVG"><input type="checkbox" id="showSoilStripExport" ${c.show.soilStripExport ? "checked" : ""}/>导出时保留真实土壤带参考条</label></div>` : ""}
+      <div class="mini" style="margin:8px 0 2px;color:var(--text3)">表格行：拖动手柄排序；行高留空用默认</div>
+      <div class="rows-list" id="rowsList"><div class="rhead"><span></span><span>显示</span><span>要素</span><span>行高</span><span>合并</span></div>${c.rows.map((r, i) => rowItemHtml(r, i)).join("")}</div>
+      <div class="panel-foot"><span class="mini" id="rowsCountStat">${c.rows.length} 项中 ${rowsShown} 项显示</span><button type="button" class="btn sm ghost" id="btnElemsReset" title="恢复默认图面要素与表格行设置">${ic("reset", "sm")}恢复默认</button></div>`, true)
+      + group("地带性界线", `
       <div id="zoneRows">${c.zones.map((z, i) => zoneRowHtml(z, i)).join("")}</div>
-      <button class="btn small" id="btnAddZone">＋ 添加界线</button>
-      <div class="mini">⠿ 拖动排序；名称含土类名自动取土类色。</div>`, false),
+      <button type="button" class="btn sm soft" id="btnAddZone">${ic("plus", "sm")}添加界线</button>
+      <div class="mini" style="color:var(--text3);margin-top:4px">拖动手柄排序；名称含土类名时自动取土类色；点击色块删除该界线。</div>`, false)],
 
-    decoGroupHtml(c),
+    ["deco", decoGroupHtml(c)],
 
-    group("版式（高级）", (() => {
+    ["layout", group("版式", (() => {
       const L = c.layout || {};
       // 滑块 + 手动输入双绑定（输入框 id = 滑块 id + N）
       const rng = (id, label, min, max, step, val, unit = "") =>
         `<div class="row"><label>${label}</label><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"/><input type="number" class="lay-num" id="${id}N" min="${min}" max="${max}" step="${step}" value="${val}"/><span class="mini lay-unit">${unit}</span></div>`;
-      const bandAuto = bandAutoOf(L), bandVal = bandAuto ? Math.max(42, Math.round((L.terrainH || 470) * 0.13)) : (L.terrBandH || 0);   // 自动时数值框显示自动取值
-      return rng("layTerrainH", "地形区高度", 240, 900, 10, L.terrainH || 470, "px") +
-        rng("layTopPad", "顶部留白", 1.05, 3.0, 0.05, L.topPad || 1.28) +
-        rng("layStripH", "色带高度", 24, 100, 2, L.stripH || 46, "px") +
-        rng("layRowH", "默认行高", 34, 160, 2, L.rowH || 58, "px") +
+      const bandAuto = bandAutoOf(L), bandVal = bandAuto ? autoTerrBandH(L.terrainH) : (L.terrBandH || 0);   // 自动时数值框显示自动取值（约地形区高度的 3%）
+      return `<div class="row" title="居中显示在图幅顶部的正式图名（留空不显示）"><label>图幅主标题</label><input type="text" id="layFigTitle" class="fill" value="${esc(L.figTitle || "")}" placeholder="留空不显示"/></div>` +
+        `<div class="row" title="开启「端点方位」时左右端显示的代号，留空自动用 A / A'"><label>端点代号</label><input type="text" id="layEndLeft" value="${esc(L.endLeft || "")}" placeholder="A" style="width:58px"/><span class="mini">–</span><input type="text" id="layEndRight" value="${esc(L.endRight || "")}" placeholder="A'" style="width:58px"/></div>` +
+        rng("layTerrainH", "地形区高度", 240, 900, 10, L.terrainH || 440, "px") +
+        rng("layTopPad", "顶部留白", 1.05, 3.0, 0.05, L.topPad || 1.22) +
+        rng("layStripH", "色带高度", 24, 100, 2, L.stripH || 40, "px") +
+        rng("layRowH", "默认行高", 34, 160, 2, L.rowH || 52, "px") +
         `<div class="row" title="区县重编：按当前土壤图实际出现的土种重新编号（保持全省分类排序），同土类内面积大→淡、面积小→浓">
           <label>编码方案</label>
-          <label class="mini"><input type="radio" name="codeScheme" value="province" ${(c.codeScheme || "province") === "province" ? "checked" : ""}/>全省统一</label>
-          <label class="mini"><input type="radio" name="codeScheme" value="county" ${c.codeScheme === "county" ? "checked" : ""}/>区县重编</label>
+          <label class="mini opt"><input type="radio" name="codeScheme" value="province" ${(c.codeScheme || "province") === "province" ? "checked" : ""}/>全省统一</label>
+          <label class="mini opt"><input type="radio" name="codeScheme" value="county" ${c.codeScheme === "county" ? "checked" : ""}/>区县重编</label>
+        </div>` +
+        `<div class="row" title="色带与地形表层着色按哪一级分类汇总：土种用顺序编号，土属/亚类/土类用 GB/T 17296-2009 标准代码与对应层级标准色带">
+          <label>色带层级</label>
+          <select id="layColorLevel" class="fill">
+            ${[["tz", "土种（默认）"], ["ts", "土属（GB/T 代码）"], ["yl", "亚类（GB/T 代码）"], ["tl", "土类（GB/T 代码）"]]
+              .map(([v, n]) => `<option value="${v}" ${(c.colorLevel || "tz") === v ? "selected" : ""}>${n}</option>`).join("")}
+          </select>
         </div>` +
         rng("layFont", "整体字号", 0.5, 2.5, 0.05, L.fontScale || 1, "×") +
         `<div class="row" title="字号应用范围：全部文字，或仅表格/图面标注/轴刻度某一部位（与字体范围相互独立）">
           <label>字号范围</label>
-          <select id="layFSScope" class="lay-num" style="flex:1">
+          <select id="layFSScope" class="fill">
             ${[["all", "全部"], ["tbl", "仅表格"], ["lab", "仅图面标注"], ["axis", "仅轴刻度"]]
               .map(([v, n]) => `<option value="${v}" ${(L.fontScaleScope || "all") === v ? "selected" : ""}>${n}</option>`).join("")}
           </select>
@@ -1000,27 +1229,30 @@ function buildSidebar() {
           <label class="mini opt"><input type="radio" name="layBandAuto" value="man" ${bandAuto ? "" : "checked"}/>手动</label>
           <span class="mini" id="layBandHint" style="margin-left:auto;color:var(--text3)">${bandAuto ? "随图幅取值" : (bandVal > 0 ? "" : "不画色带")}</span>
         </div>
-        <div class="row"><input type="range" id="layBandH" min="0" max="220" step="4" value="${bandVal}"/><input type="number" class="lay-num" id="layBandHN" min="0" max="220" step="4" value="${bandVal}"/><span class="mini lay-unit">px</span></div>` +
-        `<div class="row" title="剖面轮廓线：选择色阶（默认黑）或按土种色分段着色">
-          <label>剖面线</label>
-          <input type="color" id="layLineColor" value="${L.terrLineColor || "#3f3a36"}" style="width:30px;padding:0" title="选择剖面线色阶"/>
-          <label class="mini"><input type="radio" name="terrLine" value="soil" ${L.terrLine === "soil" ? "checked" : ""}/>土种色</label>
+        <div class="row tight"><input type="range" id="layBandH" min="0" max="220" step="4" value="${bandVal}"/><input type="number" class="lay-num" id="layBandHN" min="0" max="220" step="4" value="${bandVal}"/><span class="mini lay-unit">px</span></div>` +
+        `<div class="row" title="断面轮廓线：选择色阶（默认黑）或按土种色分段着色">
+          <label>断面线</label>
+          <input type="color" id="layLineColor" value="${L.terrLineColor || "#3f3a36"}" style="width:30px;padding:0" title="选择断面线色阶"/>
+          <label class="mini opt"><input type="radio" name="terrLine" value="soil" ${L.terrLine === "soil" ? "checked" : ""}/>土种色</label>
         </div>
-        <div class="row" title="字体族与应用范围：可整体换字体，或仅作用于表格/图面标注/轴刻度某一部位">
+        <div class="row" title="图面字体族">
           <label>字体</label>
-          <select id="layFontFam" class="lay-num" style="flex:1">
+          <select id="layFontFam" class="fill">
             ${[["", "跟随界面"], ["SimSun, serif", "宋体"], ["SimHei, sans-serif", "黑体"], ["KaiTi, serif", "楷体"], ["FangSong, serif", "仿宋"], ["'Microsoft YaHei', sans-serif", "微软雅黑"], ["DengXian, sans-serif", "等线"], ["Arial, sans-serif", "Arial"], ["'Times New Roman', serif", "Times New Roman"]]
               .map(([v, n]) => `<option value="${v}" ${(L.fontFamily || "") === v ? "selected" : ""}>${n}</option>`).join("")}
           </select>
-          <select id="layFontScope" class="lay-num" style="flex:1">
+        </div>
+        <div class="row" title="字体应用范围：可整体换字体，或仅作用于表格/图面标注/轴刻度某一部位">
+          <label>字体范围</label>
+          <select id="layFontScope" class="fill">
             ${[["all", "全部"], ["tbl", "仅表格"], ["lab", "仅图面标注"], ["axis", "仅轴刻度"]]
               .map(([v, n]) => `<option value="${v}" ${(L.fontScope || "all") === v ? "selected" : ""}>${n}</option>`).join("")}
           </select>
         </div>` +
         `<div class="row"><label>图幅宽 px</label><input type="number" class="lay-num" id="layFigWN" min="0" max="6000" step="50" value="${L.figW || 0}"/><span class="mini lay-unit">0=自动</span></div>
         <div class="row"><label>地形配色</label>
-          <label class="mini"><input type="radio" name="terrStyle" value="soil" ${L.terrStyle !== "classic" ? "checked" : ""}/>土种色</label>
-          <label class="mini"><input type="radio" name="terrStyle" value="classic" ${L.terrStyle === "classic" ? "checked" : ""}/>经典灰</label>
+          <label class="mini opt"><input type="radio" name="terrStyle" value="soil" ${L.terrStyle !== "classic" ? "checked" : ""}/>土种色</label>
+          <label class="mini opt"><input type="radio" name="terrStyle" value="classic" ${L.terrStyle === "classic" ? "checked" : ""}/>经典灰</label>
         </div>
         <div class="row" title="土种色模式顶部自动取土种颜色，仅下两级可调；经典灰模式三级均可调">
           <label>渐变色阶</label>
@@ -1028,14 +1260,15 @@ function buildSidebar() {
           <input type="color" id="layT2" value="${L.terr2 || "#ccc7be"}" style="width:30px;padding:0"/>
           <input type="color" id="layT3" value="${L.terr3 || "#e5e2db"}" style="width:30px;padding:0"/>
         </div>
-        <div class="mini">整体字号作用于全部文字；各行行高可在「制图要素」行内单独设置；随项目保存。
-          <button class="btn small" id="btnLayReset" title="将本组版式参数全部恢复为默认值">↺ 恢复默认</button></div>`;
-    })(), false),
-  ];
+        <div class="panel-foot"><span class="mini"></span><button type="button" class="btn sm ghost" id="btnLayReset" title="将版式参数全部恢复为默认值">${ic("reset", "sm")}恢复默认</button></div>`;
+    })(), true)],
+  ].map(([k, h]) => `<div class="rail-panel${S.__railTab === k ? " on" : ""}" data-tab="${k}">${h}</div>`).join("");
 
   $("sidebar").innerHTML = html.join("");
   const ms = $("modalSidebar");
-  if (ms) ms.innerHTML = modalHtml.join("");
+  if (ms) ms.innerHTML = modalHtml;
+  const bc = $("btnCompute");
+  if (bc) bc.disabled = !baseReady;
   wireSidebar();
   renderLayerPanel();
   renderImpList();
@@ -1043,7 +1276,7 @@ function buildSidebar() {
 function zoneRowHtml(z, i) {
   const color = (S.builtin.colorByName || {})[z.key] || "#cccccc";
   return `<div class="zrow" data-i="${i}">
-    <span class="gripd" title="拖动调整顺序">⠿</span>
+    <span class="gripd" title="拖动调整顺序">${ic("grip")}</span>
     <input type="number" class="z-elev" value="${z.elev}" title="高程 m"/>
     <input type="text" class="z-name" value="${esc(z.name)}" placeholder="名称"/>
     <input type="text" class="z-key" value="${esc(z.key)}" list="tlNames" placeholder="土类色"/>
@@ -1051,12 +1284,13 @@ function zoneRowHtml(z, i) {
   </div><datalist id="tlNames">${(S.builtin.tlNames || []).map(t => `<option value="${esc(t)}"/>`).join("")}</datalist>`;
 }
 function rowItemHtml(r, i) {
-  return `<div class="rrow" data-i="${i}">
-    <span class="gripd" title="拖动调整顺序">⠿</span>
-    <input type="checkbox" class="r-on" ${r.on ? "checked" : ""}/>
+  const off = !r.on;
+  return `<div class="rrow${off ? " off" : ""}" data-i="${i}">
+    <span class="gripd" title="拖动调整顺序">${ic("grip")}</span>
+    <label class="sw" title="显示 / 隐藏这一行"><input type="checkbox" class="r-on" ${r.on ? "checked" : ""}/><span></span></label>
     <span class="lbl">${r.label}</span>
-    <input type="number" class="r-rh" min="20" max="200" step="2" value="${r.rh || ""}" placeholder="高" title="本行行高 px（留空用默认）"/>
-    <input type="checkbox" class="r-band" ${r.band ? "checked" : ""} title="跨格合并：相邻同值自动合并为一条宽格（土种编号/剖面构型相邻相同合并，地貌类型等跨土种分段），边界可拖动、双击合并/拆分"/>
+    <input type="number" class="r-rh" min="20" max="200" step="2" value="${off ? "" : (r.rh || "")}" placeholder="${off ? "—" : "自动"}"${off ? " disabled" : ""} title="本行行高 px（留空用默认）"/>
+    <label class="sw" title="跨格合并：相邻同值自动合并为一条宽格（土种编号/剖面构型相邻相同合并，地貌类型等跨土种分段），边界可拖动、双击合并/拆分"><input type="checkbox" class="r-band" ${r.band ? "checked" : ""}${off ? " disabled" : ""}/><span></span></label>
   </div>`;
 }
 
@@ -1067,7 +1301,7 @@ function initBandSegs(row) {
   if (!ctx || !res || !Array.isArray(res.segments) || res.segments.length < 1) return null;
   const B = ctx.B;
   const valOf = (s) => {
-    if (row.key === "lith") return tblVal(s.no, "lith") || s.lith || parentOf(s.tz, s.tl) || "—";
+    if (row.key === "lith") return tblVal(s.no, "lith") || s.lith || parentOf(s.tz, s.tl, s.ts, s.yl) || "—";
     if (row.key === "geo") return tblVal(s.no, "geo") || s.geo || "—";
     if (row.key === "profile") return `${s.tl || ""}|${s.yl || ""}|${s.tz || ""}`;   // 构型序列指纹（同序列合并）
     const v = s[row.key];
@@ -1132,7 +1366,7 @@ function refreshBandTexts(key) {
     if (sg.no == null) return;
     const p = S.result.points.find(q => String(q.no) === String(sg.no)) || {};
     let v = "";
-    if (key === "lith") v = tblVal(sg.no, "lith") || p.lith || parentOf(sg.tz, sg.tl) || "";
+    if (key === "lith") v = tblVal(sg.no, "lith") || p.lith || parentOf(sg.tz, sg.tl, sg.ts, sg.yl) || "";
     else if (key === "geo") v = tblVal(sg.no, "geo") || p.geo || "";
     else v = tblVal(sg.no, key) || p[key] || "";
     if (v) sg.text = v;
@@ -1164,30 +1398,56 @@ function syncMapToProfile() {
   pr.drawPts = S.map.pts.map(p => [p[0], p[1], p[2] || ""]);
 }
 
+/* 导出某个断面的断面线 / 断面点（GeoJSON 或 Shapefile，WGS84，可再导入使用） */
+async function exportProfileLinePts(pr) {
+  if (!pr.drawLine.length && !pr.drawPts.length) return log(`断面「${pr.name}」还没有画线、布点，无可导出内容`, "err");
+  const fmt = await pickExportFmt();
+  if (!fmt) return;
+  if (fmt === "shp") {
+    const pth = await invoke("dlg_save", { title: `导出断面「${pr.name}」线/点（Shapefile）`, defaultName: `断面-${pr.name}-断面线点.shp`, filterName: "Shapefile", filterExt: "*.shp" });
+    if (!pth) return;
+    try {
+      const r = await invoke("export_shp", {
+        basePath: pth, name: pr.name,
+        line: pr.drawLine.map(q => [+q[0], +q[1]]),
+        points: pr.drawPts.map(q => [+q[0], +q[1], q[2] || ""]),
+      });
+      log(`断面「${pr.name}」已导出 Shapefile（UTF-8）：${(r.files || []).join("、")}`);
+    } catch (e) { log("SHP 导出失败: " + e, "err"); }
+    return;
+  }
+  const feats = [];
+  if (pr.drawLine.length >= 2) {
+    feats.push({ type: "Feature", properties: { profile: pr.name, kind: "断面线", vertices: pr.drawLine.length, length_km: +lineLenKm(pr.drawLine).toFixed(3) },
+      geometry: { type: "LineString", coordinates: pr.drawLine.map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]) } });
+  }
+  pr.drawPts.forEach((p, i) => {
+    feats.push({ type: "Feature", properties: { profile: pr.name, kind: "断面点", no: i + 1, name: p[2] || `点${i + 1}` },
+      geometry: { type: "Point", coordinates: [+p[0].toFixed(6), +p[1].toFixed(6)] } });
+  });
+  const gj = JSON.stringify({ type: "FeatureCollection", name: pr.name, crs: { type: "name", properties: { name: "urn:ogc:def:crs:OGC:1.3:CRS84" } }, features: feats }, null, 1);
+  const pth = await invoke("dlg_save", { title: `导出断面「${pr.name}」线/点`, defaultName: `断面-${pr.name}-断面线点.geojson`, filterName: "GeoJSON", filterExt: "*.geojson" });
+  if (!pth) return;
+  await invoke("write_text_file", { path: pth, content: gj });
+  log(`断面「${pr.name}」已导出：${pr.drawLine.length} 线顶点 · ${pr.drawPts.length} 点（WGS84 GeoJSON）: ` + pth);
+}
+
 function wireSidebar() {
   const c = S.cfg;
-  const sp = $("selProfile");
-  if (sp) sp.onchange = () => { syncMapToProfile(); S.activeProfile = +sp.value || S.profiles[0].id; syncProfileToMap(); buildSidebar(); computeDebounced(); };
-  // 生成用数据源由顶栏「生成断面」弹层选择（侧栏不再放 radio）
-  const pa = $("btnProfileAdd");
-  if (pa) pa.onclick = () => {
-    syncMapToProfile();
-    const name = prompt("剖面名称：", `剖面 ${S.nextProfileId}`);
-    if (!name) return;
-    const pid = S.nextProfileId;
-    S.profiles.push({ id: pid, name, drawLine: [], drawPts: [] });
-    // 空剖面不占图层项——首次绘制时由 ensureProfileLayerItem 自动创建（顶部）
-    S.activeProfile = pid;
-    S.nextProfileId++;
-    syncProfileToMap();
-    buildSidebar();
-    log(`已创建剖面「${name}」，请在地图工作台为其绘制线/点`);
-  };
-  const pd = $("btnProfileDel");
-  if (pd) pd.onclick = () => {
-    if (S.profiles.length <= 1) return log("至少保留一个剖面");
-    const pr = currentProfile();
-    if (!confirm(`删除剖面「${pr.name}」？其自绘线点将丢失。`)) return;
+  /* 断面列表：点行切换到该断面；行内（悬停出现）：导出线/点、删除 */
+  document.querySelectorAll("#sidebar .imp-row[data-pid]").forEach(r => r.onclick = e => {
+    if (e.target.closest("button")) return;
+    const pid = +r.dataset.pid;
+    if (pid === S.activeProfile) return;
+    syncMapToProfile(); S.activeProfile = pid; syncProfileToMap(); buildSidebar(); computeDebounced();
+  });
+  document.querySelectorAll("#sidebar [data-pact]").forEach(b => b.onclick = async e => {
+    e.stopPropagation();
+    const pr = S.profiles.find(x => x.id === +b.closest(".imp-row").dataset.pid);
+    if (!pr) return;
+    if (b.dataset.pact === "exp") return exportProfileLinePts(pr);
+    if (S.profiles.length <= 1) return log("至少保留一个断面");
+    if (!await uiConfirm({ title: `删除断面「${pr.name}」？`, body: `<p>它上面画的断面线和 ${pr.drawPts.length} 个断面点会一起删除，其他断面不受影响。</p>`, ok: "删除", danger: true })) return;
     S.profiles = S.profiles.filter(x => x.id !== pr.id);
     S.layerList = S.layerList.filter(x => !(x.kind === "prof" && x.profileId === pr.id));
     const ml = ML;
@@ -1198,64 +1458,63 @@ function wireSidebar() {
     S.activeProfile = S.profiles[0].id;
     syncProfileToMap();
     buildSidebar();
-    log(`已删除剖面「${pr.name}」`);
-  };
-  const pe = $("btnProfileExport");
-  if (pe) pe.onclick = async () => {
+    log(`已删除断面「${pr.name}」`);
+  });
+  const pa = $("btnProfileAdd");
+  if (pa) pa.onclick = async e => {
+    e.stopPropagation();
     syncMapToProfile();
-    const pr = currentProfile();
-    if (!pr.drawLine.length && !pr.drawPts.length) return log("当前剖面尚无绘制的线/点", "err");
-    const fmt = await pickExportFmt();
-    if (!fmt) return;
-    if (fmt === "shp") {
-      const pth = await invoke("dlg_save", { title: `导出剖面「${pr.name}」线/点（Shapefile）`, defaultName: `剖面-${pr.name}-断面线点.shp`, filterName: "Shapefile", filterExt: "*.shp" });
-      if (!pth) return;
-      try {
-        const r = await invoke("export_shp", {
-          basePath: pth, name: pr.name,
-          line: pr.drawLine.map(q => [+q[0], +q[1]]),
-          points: pr.drawPts.map(q => [+q[0], +q[1], q[2] || ""]),
-        });
-        log(`剖面「${pr.name}」已导出 Shapefile（UTF-8）：${(r.files || []).join("、")}`);
-      } catch (e) { log("SHP 导出失败: " + e, "err"); }
-      return;
-    }
-    const feats = [];
-    if (pr.drawLine.length >= 2) {
-      feats.push({ type: "Feature", properties: { profile: pr.name, kind: "断面线", vertices: pr.drawLine.length, length_km: +lineLenKm(pr.drawLine).toFixed(3) },
-        geometry: { type: "LineString", coordinates: pr.drawLine.map(p => [+p[0].toFixed(6), +p[1].toFixed(6)]) } });
-    }
-    pr.drawPts.forEach((p, i) => {
-      feats.push({ type: "Feature", properties: { profile: pr.name, kind: "断面点", no: i + 1, name: p[2] || `点${i + 1}` },
-        geometry: { type: "Point", coordinates: [+p[0].toFixed(6), +p[1].toFixed(6)] } });
-    });
-    const gj = JSON.stringify({ type: "FeatureCollection", name: pr.name, crs: { type: "name", properties: { name: "urn:ogc:def:crs:OGC:1.3:CRS84" } }, features: feats }, null, 1);
-    const pth = await invoke("dlg_save", { title: `导出剖面「${pr.name}」线/点`, defaultName: `剖面-${pr.name}-断面线点.geojson`, filterName: "GeoJSON", filterExt: "*.geojson" });
-    if (!pth) return;
-    await invoke("write_text_file", { path: pth, content: gj });
-    log(`剖面「${pr.name}」已导出：${pr.drawLine.length} 线顶点 · ${pr.drawPts.length} 点（WGS84 GeoJSON）: ` + pth);
+    const name = await uiPrompt({ title: "新建断面", label: "名称", value: `断面 ${S.nextProfileId}` });
+    if (!name) return;
+    const pid = S.nextProfileId;
+    S.profiles.push({ id: pid, name, drawLine: [], drawPts: [] });
+    // 空断面不占图层项——首次绘制时由 ensureProfileLayerItem 自动创建（顶部）
+    S.activeProfile = pid;
+    S.nextProfileId++;
+    syncProfileToMap();
+    buildSidebar();
+    // 新建后的下一步就是画线：直接切到「画断面线」模式
+    const r = document.querySelector('input[name=mapmode][value=line]');
+    if (r && $("app").dataset.ws === "map") r.click();
+    log(`已创建断面「${name}」，请在地图上画断面线`);
   };
   const __gi = $("btnGdalInit");
   if (__gi) __gi.onclick = () => initGdal($("gdalDir").value.trim()).then(loadBuiltin);
+  /* 「数据」卡片：更换菜单（含重新载入）、字段映射展开 */
+  const sr = $("btnSoilReplace");
+  if (sr) sr.onclick = e => { e.stopPropagation(); openMenu(sr, [
+    { icon: "file", label: "选择文件…", sub: "shp / gpkg / geojson", onClick: () => pickVector("soil", false) },
+    { icon: "gdb", label: "选择 GDB 目录…", onClick: () => pickVector("soil", true) },
+    ...(S.soil.meta && S.dem.meta ? [{ sep: true }, { icon: "reset", label: "重新载入土壤图与 DEM", onClick: () => loadBase() }] : []),
+  ]); };
+  const dr = $("btnDemReplace");
+  if (dr) dr.onclick = e => { e.stopPropagation(); pickDem(); };
+  const ft = $("btnFieldToggle");
+  if (ft) ft.onclick = e => { e.stopPropagation(); const d = $("advSoilFields"); if (d) d.open = !d.open; };
   ["line", "points", "soil"].forEach(kind => {
-    const pick = $("pick-" + kind), pickd = $("pickdir-" + kind);
-    if (pick) pick.onclick = () => pickVector(kind, false);
-    if (pickd) pickd.onclick = () => pickVector(kind, true);
     const sel = $("sel-" + kind + "-layer");
     if (sel) sel.onchange = () => {
       S[kind].layer = sel.value;
-      if (kind === "soil" && sel.value) useLayerNow(kind);   // 土壤图选定即装载（字段映射）；线/点由「＋装载」按钮创建新套
+      // 土壤图选定即装载（字段映射）；DEM 已经选好则接着渲染地图。线/点由「导入」按钮创建新套
+      if (kind === "soil" && sel.value) useLayerNow(kind).then(() => { if (S.dem.path && !S.dem.meta) loadBase(false); });
     };
   });
   const bll = $("btnLoadLine"); if (bll) bll.onclick = () => useLayerNow("line");
   const blp = $("btnLoadPts"); if (blp) blp.onclick = () => useLayerNow("points");
-  $("pick-dem").onclick = pickDem;
+  const imn = $("btnImportMenu");
+  if (imn) imn.onclick = e => { e.stopPropagation(); openMenu(imn, [
+    { icon: "route", label: "断面线 · 文件…", sub: "shp / gpkg / geojson", onClick: () => pickVector("line", false) },
+    { icon: "gdb", label: "断面线 · GDB 目录…", onClick: () => pickVector("line", true) },
+    { sep: true },
+    { icon: "pin", label: "断面点 · 文件…", sub: "shp / gpkg / geojson", onClick: () => pickVector("points", false) },
+    { icon: "gdb", label: "断面点 · GDB 目录…", onClick: () => pickVector("points", true) }]); };
   window.__undoMapDraw = () => {
     if (S.map.mode === "line" && S.map.drawHist.length) {
       S.map.draw = S.map.drawHist.pop();
       S.map.drawing = S.map.draw.length > 0;
       syncMapToProfile();
       updateDrawSources();
+      updateDrawPreview(null);
       $("mapStatus").textContent = `已撤销顶点（剩余 ${S.map.draw.length}）`;
     } else if (S.map.ptsHist.length) {
       S.map.pts = S.map.ptsHist.pop();
@@ -1266,24 +1525,23 @@ function wireSidebar() {
       $("mapStatus").textContent = "没有可撤销的绘制";
     }
   };
-  const ud = $("btnUndoDraw");
-  if (ud) ud.onclick = () => window.__undoMapDraw();
-  const ap = $("btnAutoPts");
-  if (ap) ap.onclick = () => { const iv = +($("ptInterval")?.value || 1); placePointsAlongLine(iv); };
+  /* 等距布点 / 按真实土种变化智能布点 */
+  const apt = $("btnAutoPtsToggle");
+  if (apt) apt.onclick = e => {
+    e.stopPropagation();
+    const pop = openPopover(apt, `<div class="row" style="margin:0 0 6px;gap:6px"><span class="mini">间距</span><input type="number" id="ptInterval" value="${+(c.ptInterval || 1)}" min="0.1" step="0.1" style="width:64px" title="间隔 km"/><span class="mini">km</span><button type="button" class="btn sm primary" id="btnAutoPts">${ic("pin", "sm")}等距布点</button></div>
+      <div class="row" style="margin:0;padding-top:6px;border-top:1px solid var(--border)"><button type="button" class="btn sm soft" id="btnSmartPtsMap" style="width:100%" title="沿断面线自动扫描真实土壤图斑，在各主要土种带中点布点（自动过滤微小碎斑）">${ic("section", "sm")}按土种变化智能布点</button></div>`);
+    if (!pop) return;
+    const inp = $("ptInterval");
+    inp.oninput = () => { c.ptInterval = +inp.value || 1; };
+    $("btnAutoPts").onclick = () => { closeMenu(); placePointsAlongLine(+(inp.value || 1)); };
+    $("btnSmartPtsMap").onclick = () => { closeMenu(); smartPlacePoints(false); };
+    inp.focus();
+  };
   const fdb = $("btnFinishDraw");
   if (fdb) fdb.onclick = () => finishDrawing();
   const lb = $("btnLoadBase");
-  if (lb) lb.onclick = async () => {
-    if (!S.soil.path || !S.soil.layer) return log("请先选择土壤类型图文件与图层", "err");
-    if (!S.dem.path) return log("请先选择 DEM 高程文件", "err");
-    try {
-      await useLayerNow("soil");
-      S.dem.meta = await invoke("use_dem", { path: S.dem.path });
-      log(`底图已载入：DEM ${S.dem.meta.xsize}×${S.dem.meta.ysize} · EPSG:${S.dem.meta.epsg ?? "?"}`);
-      buildSidebar();
-      refreshMap();
-    } catch (e) { log("底图载入失败: " + e, "err"); }
-  };
+  if (lb) lb.onclick = () => loadBase();
   const lf = $("sel-linefeat");
   if (lf) lf.onchange = () => { c.lineIndex = +lf.value; computeDebounced(); };
   const bindField = (id, k) => { const e = $(id); if (e) { e.onchange = () => { c[k] = e.value; if (S.soil.meta) useLayerNow("soil"); }; } };
@@ -1300,14 +1558,15 @@ function wireSidebar() {
   }
   if (pno) pno.onchange = () => { c.ptNoField = pno.value; computeDebounced(); };
   if (pnm) pnm.onchange = () => { c.ptNameField = pnm.value; computeDebounced(); };
+  const fmRow = $("fmodeFieldRow"), faRow = $("fmodeAllRow");
   document.querySelectorAll('input[name="fmode"]').forEach(r => r.onchange = () => {
     c.filterMode = document.querySelector('input[name="fmode"]:checked').value;
-    $("fmodeFieldRow").style.display = c.filterMode === "field" ? "" : "none";
-    $("fmodeAllRow").style.display = c.filterMode === "all" ? "" : "none";
+    if (fmRow) fmRow.style.display = c.filterMode === "field" ? "" : "none";
+    if (faRow) faRow.style.display = c.filterMode === "all" ? "" : "none";
     computeDebounced();
   });
-  $("fmodeFieldRow").style.display = c.filterMode === "field" ? "" : "none";
-  $("fmodeAllRow").style.display = c.filterMode === "all" ? "" : "none";
+  if (fmRow) fmRow.style.display = c.filterMode === "field" ? "" : "none";
+  if (faRow) faRow.style.display = c.filterMode === "all" ? "" : "none";
   const ff = $("sel-ffield"), fv = $("fvalue"), fd = $("fdist");
   if (ff) ff.onchange = () => { c.filterField = ff.value; computeDebounced(); };
   if (fv) fv.oninput = () => { c.filterValue = fv.value; computeDebounced(); };
@@ -1340,9 +1599,35 @@ function wireSidebar() {
   const dc = S.cfg.deco || (S.cfg.deco = decoDefaults());
   const decoRedraw = () => { if (S.result) renderFigure(S.result); };
   const decoBind = (id, ev, fn) => { const e = $(id); if (e) e[ev] = fn; };
+  const toggleDecoPick = (mode) => {
+    if (FIG_ADD.on) setFigAddMode(false);
+    DECO.pick = (DECO.pick === mode) ? false : mode;
+    $("figure").style.cursor = DECO.pick ? "crosshair" : "";
+    buildSidebar();
+  };
   decoBind("decoRiverOn", "onchange", e => { dc.riversOn = e.target.checked; buildSidebar(); decoRedraw(); });
+  decoBind("decoPeakOn", "onchange", e => { dc.peaksOn = e.target.checked; buildSidebar(); decoRedraw(); });
+  decoBind("decoResOn", "onchange", e => { dc.reservoirsOn = e.target.checked; buildSidebar(); decoRedraw(); });
+  decoBind("decoFaultOn", "onchange", e => { dc.faultsOn = e.target.checked; buildSidebar(); decoRedraw(); });
+  decoBind("decoVegOn", "onchange", e => { dc.vegOn = e.target.checked; buildSidebar(); decoRedraw(); });
   decoBind("decoLithOn", "onchange", e => { dc.lithOn = e.target.checked; buildSidebar(); decoRedraw(); });
-  decoBind("btnRiverPick", "onclick", () => { DECO.pick = !DECO.pick; $("figure").style.cursor = DECO.pick ? "crosshair" : ""; buildSidebar(); });
+  decoBind("btnRiverPick", "onclick", () => toggleDecoPick("river"));
+  decoBind("btnAutoValley", "onclick", autoDetectValleys);
+  decoBind("btnPeakPick", "onclick", () => toggleDecoPick("peak"));
+  decoBind("btnAutoPeak", "onclick", autoDetectPeaks);
+  decoBind("decoPeakElev", "onchange", e => { dc.peakElev = e.target.checked; decoRedraw(); });
+  decoBind("btnResPick", "onclick", () => toggleDecoPick("reservoir"));
+  decoBind("decoResLevel", "onchange", e => { dc.reservoirLevel = e.target.checked; decoRedraw(); });
+  decoBind("btnFaultPick", "onclick", () => toggleDecoPick("fault"));
+  decoBind("decoVegPickKind", "onchange", e => { dc.vegPickKind = e.target.value; });
+  decoBind("btnVegPick", "onclick", () => toggleDecoPick("veg"));
+  decoBind("btnAutoVeg", "onclick", autoGenVeg);
+  decoBind("btnAddVeg", "onclick", () => {
+    const tot = S.result ? S.result.total_km : 10;
+    dc.veg = dc.veg || [];
+    dc.veg.push({ a_km: 0, b_km: +tot.toFixed(2), kind: dc.vegPickKind || "broadleaf" });
+    buildSidebar(); decoRedraw();
+  });
   decoBind("decoRiverName", "onchange", e => { dc.riverName = e.target.checked; decoRedraw(); });
   decoBind("decoRiverLevel", "onchange", e => { dc.riverLevel = e.target.checked; decoRedraw(); });
   decoBind("decoRange", "onchange", e => { dc.lithRange = e.target.value; decoRedraw(); });
@@ -1367,6 +1652,38 @@ function wireSidebar() {
   document.querySelectorAll("#modalSidebar [data-rx]").forEach(e => e.onclick = () => { dc.rivers.splice(+e.dataset.rx, 1); buildSidebar(); decoRedraw(); });
   document.querySelectorAll("#modalSidebar [data-ra]").forEach(e => e.onchange = () => decoSetRiverKm(+e.dataset.ra, 0, +e.value));
   document.querySelectorAll("#modalSidebar [data-rb]").forEach(e => e.onchange = () => decoSetRiverKm(+e.dataset.rb, 1, +e.value));
+  // 山峰 / 水库 / 断层 / 植被行控件绑定
+  document.querySelectorAll("#modalSidebar [data-pn]").forEach(e => e.oninput = () => { const pk = (dc.peaks || [])[+e.dataset.pn]; if (pk) { pk.name = e.value.trim(); decoRedraw(); } });
+  document.querySelectorAll("#modalSidebar [data-pk]").forEach(e => e.onchange = () => {
+    const pk = (dc.peaks || [])[+e.dataset.pk]; if (!pk || !S.result) return;
+    pk.km = +Math.max(0, Math.min(S.result.total_km, +e.value || 0)).toFixed(2);
+    const ctx = $("figure") && $("figure").__dragCtx;
+    if (ctx && ctx.elevAtKm) pk.elev = Math.round(ctx.elevAtKm(pk.km));
+    buildSidebar(); decoRedraw();
+  });
+  document.querySelectorAll("#modalSidebar [data-px]").forEach(e => e.onclick = () => { (dc.peaks || []).splice(+e.dataset.px, 1); buildSidebar(); decoRedraw(); });
+  document.querySelectorAll("#modalSidebar [data-qn]").forEach(e => e.oninput = () => { const q = (dc.reservoirs || [])[+e.dataset.qn]; if (q) { q.name = e.value.trim(); decoRedraw(); } });
+  document.querySelectorAll("#modalSidebar [data-qd]").forEach(e => e.onchange = () => { const q = (dc.reservoirs || [])[+e.dataset.qd]; if (q) { q.dam = e.value; decoRedraw(); } });
+  document.querySelectorAll("#modalSidebar [data-qx]").forEach(e => e.onclick = () => { (dc.reservoirs || []).splice(+e.dataset.qx, 1); buildSidebar(); decoRedraw(); });
+  document.querySelectorAll("#modalSidebar [data-qa]").forEach(e => e.onchange = () => {
+    const q = (dc.reservoirs || [])[+e.dataset.qa]; if (!q || !S.result) return;
+    q.km0 = +Math.min(Math.max(+e.value || 0, 0), Math.max(0, q.km1 - 0.05)).toFixed(2);
+    buildSidebar(); decoRedraw();
+  });
+  document.querySelectorAll("#modalSidebar [data-qb]").forEach(e => e.onchange = () => {
+    const q = (dc.reservoirs || [])[+e.dataset.qb]; if (!q || !S.result) return;
+    q.km1 = +Math.max(Math.min(+e.value || 0, S.result.total_km), q.km0 + 0.05).toFixed(2);
+    buildSidebar(); decoRedraw();
+  });
+  document.querySelectorAll("#modalSidebar [data-fn]").forEach(e => e.oninput = () => { const f = (dc.faults || [])[+e.dataset.fn]; if (f) { f.name = e.value.trim(); decoRedraw(); } });
+  document.querySelectorAll("#modalSidebar [data-fk]").forEach(e => e.onchange = () => { const f = (dc.faults || [])[+e.dataset.fk]; if (f) { f.kind = e.value; decoRedraw(); } });
+  document.querySelectorAll("#modalSidebar [data-fm]").forEach(e => e.onchange = () => { const f = (dc.faults || [])[+e.dataset.fm]; if (f && S.result) { f.km = +Math.max(0, Math.min(S.result.total_km, +e.value || 0)).toFixed(2); buildSidebar(); decoRedraw(); } });
+  document.querySelectorAll("#modalSidebar [data-fd]").forEach(e => e.onchange = () => { const f = (dc.faults || [])[+e.dataset.fd]; if (f) { f.dip = Math.max(-55, Math.min(55, +e.value || 0)); buildSidebar(); decoRedraw(); } });
+  document.querySelectorAll("#modalSidebar [data-fx]").forEach(e => e.onclick = () => { (dc.faults || []).splice(+e.dataset.fx, 1); buildSidebar(); decoRedraw(); });
+  document.querySelectorAll("#modalSidebar [data-vk]").forEach(e => e.onchange = () => { const v = (dc.veg || [])[+e.dataset.vk]; if (v) { v.kind = e.value; decoRedraw(); } });
+  document.querySelectorAll("#modalSidebar [data-va]").forEach(e => e.onchange = () => { const v = (dc.veg || [])[+e.dataset.va]; if (v && S.result) { v.a_km = +Math.max(0, Math.min(S.result.total_km, +e.value || 0)).toFixed(2); decoRedraw(); } });
+  document.querySelectorAll("#modalSidebar [data-vb]").forEach(e => e.onchange = () => { const v = (dc.veg || [])[+e.dataset.vb]; if (v && S.result) { v.b_km = +Math.max(0, Math.min(S.result.total_km, +e.value || 0)).toFixed(2); decoRedraw(); } });
+  document.querySelectorAll("#modalSidebar [data-vx]").forEach(e => e.onclick = () => { (dc.veg || []).splice(+e.dataset.vx, 1); buildSidebar(); decoRedraw(); });
   document.querySelectorAll("#modalSidebar [data-ul]").forEach(e => e.onchange = () => {   // 逐段花纹：改的是「这种母岩母质用哪种花纹」
     const u = decoUnitsNow()[+e.dataset.ul];
     if (!u) return;
@@ -1408,11 +1725,18 @@ function wireSidebar() {
   });
   const baz = $("btnAddZone");
   if (baz) baz.onclick = () => { c.zones.push({ elev: 1000, name: "新界线", key: "" }); buildSidebar(); };
-  // 显示行（勾选即时生效；顺序拖动调整）
+  // 表格行（勾选即时生效；拖动手柄调整顺序）
   document.querySelectorAll("#rowsList .rrow").forEach(row => {
     const i = +row.dataset.i;
     row.querySelector(".r-on").onchange = e => {
-      c.rows[i].on = e.target.checked;
+      const on = e.target.checked;
+      c.rows[i].on = on;
+      row.classList.toggle("off", !on);
+      const rh = row.querySelector(".r-rh"), bd = row.querySelector(".r-band");
+      if (rh) { rh.disabled = !on; rh.placeholder = on ? "自动" : "—"; if (!on) rh.value = ""; else rh.value = c.rows[i].rh || ""; }
+      if (bd) bd.disabled = !on;
+      const cs = $("rowsCountStat");
+      if (cs) cs.textContent = `${c.rows.length} 项中 ${c.rows.filter(x => x.on).length} 项显示`;
       if (S.result) renderFigure(S.result);   // 显示行是纯渲染层开关，即时生效
       computeDebounced();
     };
@@ -1441,9 +1765,13 @@ function wireSidebar() {
     c.zones.splice(to, 0, z);
     buildSidebar(); computeDebounced();
   });
-  const bindShow = (id, key) => $(id).onchange = e => { c.show[key] = e.target.checked; if (S.result) renderFigure(S.result); };
+  const bindShow = (id, key, rebuild = false) => { const el2 = $(id); if (el2) el2.onchange = e => { c.show[key] = e.target.checked; if (rebuild) buildSidebar(); if (S.result) renderFigure(S.result); }; };
   bindShow("showNames", "names"); bindShow("showElev", "elev");
   bindShow("showZones", "zones"); bindShow("showCompass", "compass"); bindShow("showAxis", "axis"); bindShow("showElevAxis", "elevAxis");
+  bindShow("showSegGuides", "segGuides"); bindShow("showEndTags", "endTags"); bindShow("showScaleText", "scaleText");
+  bindShow("showSoilStrip", "soilStrip", true); bindShow("showSoilStripExport", "soilStripExport");
+  const bindLayText = (id, key) => { const el2 = $(id); if (el2) el2.oninput = () => { c.layout[key] = el2.value; if (S.result) renderFigure(S.result); }; };
+  bindLayText("layFigTitle", "figTitle"); bindLayText("layEndLeft", "endLeft"); bindLayText("layEndRight", "endRight");
   // 版式
   if (!c.layout) c.layout = {};
   // 版式绑定：滑块/数字输入双向同步（数字框 id = 滑块 id + N）
@@ -1495,7 +1823,7 @@ function wireSidebar() {
   {   // 表层色带厚度：动滑块 / 改数字即转为手动（手动 0 = 不画色带）；选「自动」时数值框显示自动取值
     const bandInputs = [$("layBandH"), $("layBandHN")].filter(Boolean);
     const syncBand = () => {
-      const auto = bandAutoOf(c.layout), v = auto ? Math.max(42, Math.round((c.layout.terrainH || 470) * 0.13)) : (c.layout.terrBandH || 0);
+      const auto = bandAutoOf(c.layout), v = auto ? autoTerrBandH(c.layout.terrainH) : (c.layout.terrBandH || 0);
       document.querySelectorAll('input[name="layBandAuto"]').forEach(r => { r.checked = (r.value === "auto") === auto; });
       if ($("layBandH")) $("layBandH").value = v;
       if ($("layBandHN")) $("layBandHN").value = v;
@@ -1523,17 +1851,55 @@ function wireSidebar() {
   document.querySelectorAll('#figModal input[name="codeScheme"]').forEach(r => r.onchange = e => {
     if (e.target.checked) applyCodeScheme(e.target.value);
   });
+  const clSel = $("layColorLevel");
+  if (clSel) clSel.onchange = () => applyColorLevel(clSel.value);
   const layReset = $("btnLayReset");
   if (layReset) layReset.onclick = () => {
-    c.layout = { figW: 0, terrainH: 470, topPad: 1.28, stripH: 46, rowH: 58, fontScale: 1, fontScaleScope: "all", terrStyle: "soil", terrBandH: 0, terrBandAuto: true, terrLine: "color", terrLineColor: "#3f3a36", fontFamily: "", fontScope: "all", terr1: "#b0a99f", terr2: "#ccc7be", terr3: "#e5e2db" };
+    c.layout = { figW: 0, terrainH: 440, topPad: 1.22, stripH: 40, rowH: 52, fontScale: 1, fontScaleScope: "all", terrStyle: "soil", terrBandH: 0, terrBandAuto: true, terrLine: "color", terrLineColor: "#2f2b27", fontFamily: "", fontScope: "all", terr1: "#b0a99f", terr2: "#ccc7be", terr3: "#e5e2db", figTitle: "", endLeft: "", endRight: "" };
     buildSidebar();
     if (S.result) renderFigure(S.result);
     log("版式已恢复默认");
+  };
+  const paramsReset = $("btnParamsReset");
+  if (paramsReset) paramsReset.onclick = () => {
+    c.veAuto = true; c.ve = 10; c.orientation = "high_left"; c.axisStep = 0;
+    c.sampleStep = 20; c.extendsM = 0; c.smoothAuto = true; c.smoothTol = 40; c.curveRound = 25;
+    buildSidebar(); computeDebounced();
+    log("断面参数已恢复默认");
+  };
+  const elemsReset = $("btnElemsReset");
+  if (elemsReset) elemsReset.onclick = () => {
+    c.show = { names: true, elev: true, zones: true, compass: true, axis: true, elevAxis: true, segGuides: false, endTags: true, scaleText: true, soilStrip: false, soilStripExport: false };
+    c.rows = [
+      { key: "code", label: "土种编号", on: true, band: true },
+      { key: "tz", label: "三普土种", on: true, band: true },
+      { key: "profile", label: "剖面构型", on: false, band: true },
+      { key: "lith", label: "母岩母质", on: true, band: true },
+      { key: "geo", label: "地貌类型", on: true, band: true },
+      { key: "ts", label: "土属", on: false, band: true },
+      { key: "yl", label: "亚类", on: false, band: true },
+      { key: "tl", label: "土类", on: false, band: true },
+      { key: "admin", label: "行政区", on: false, band: true },
+    ];
+    c.rowBands = null;
+    buildSidebar();
+    if (S.result) renderFigure(S.result);
+    log("制图要素已恢复默认");
+  };
+  const decoReset = $("btnDecoReset");
+  if (decoReset) decoReset.onclick = () => {
+    DECO.pick = false;
+    if ($("figure")) $("figure").style.cursor = "";
+    c.deco = decoDefaults();
+    buildSidebar();
+    if (S.result) renderFigure(S.result);
+    log("断面装饰已恢复默认");
   };
   const ffSel = $("layFontFam"), fsSel = $("layFontScope"), fssSel = $("layFSScope");
   if (ffSel) ffSel.onchange = () => { c.layout.fontFamily = ffSel.value; if (S.result) renderFigure(S.result); };
   if (fsSel) fsSel.onchange = () => { c.layout.fontScope = fsSel.value; if (S.result) renderFigure(S.result); };
   if (fssSel) fssSel.onchange = () => { c.layout.fontScaleScope = fssSel.value; if (S.result) renderFigure(S.result); };
+  // 卡片头：点标题折叠 / 展开（卡片头上的按钮已阻止冒泡，不会误折叠）
   document.querySelectorAll(".ghead").forEach(h => h.onclick = () => {
     const sec = h.parentElement;
     sec.classList.toggle("closed");
@@ -1573,6 +1939,7 @@ function applyRowEdit(i, k, v) {
   Object.keys(S.cfg.rowBands || {}).forEach(refreshBandTexts);
   if (S.result) renderFigure(S.result);
   computeDebounced();
+  markDirty(true);
 }
 /* 输入写入表格行（人工编辑）并防抖落地，首个落地前压入撤销快照。
  * 落地时按行对象重新定位——期间若重算，行序可能变化 */
@@ -1609,18 +1976,24 @@ const PT_COLS = [
 function renderPointsTable() {
   const tbl = $("pointsTable");
   if (!tbl) return;
-  let html = "<thead><tr><th></th><th title=\"回到地图定位此点\">地图</th>" + PT_COLS.map(c2 => `<th>${c2.t}</th>`).join("") + "<th>标注</th><th>来源</th><th></th></tr></thead><tbody>";
+  let html = "<thead><tr><th></th><th title=\"在地图上定位此点（进入地图核对）\">地图</th>" + PT_COLS.map(c2 => `<th style="min-width:${c2.w}px">${c2.t}</th>`).join("") + "<th title=\"地名/点位/高程 标注开关\">标注</th><th>来源</th><th></th></tr></thead><tbody>";
+  const segByNo = new Map(((S.result && S.result.segments) || []).map(sg => [String(sg.no), sg]));
   S.table.forEach((r, i) => {
     const flash = S.__flashRow != null && r.no === S.__flashRow;
-    html += `<tr data-i="${i}" class="${flash ? "row-flash" : ""}"><td class="grip"><span class="gripd" title="拖动调整顺序（里程随之重新分配）">⠿</span></td>`
-      + `<td class="loc"><button class="btn tiny" data-loc="${i}" title="回到地图定位此点（对照位置修改信息）">📍</button></td>` + PT_COLS.map(c2 =>
-      `<td class="${c2.num ? "num" : ""}"><input data-k="${c2.k}" value="${esc(r[c2.k])}"/></td>`).join("")
-      + `<td title="地名/点位/高程 标注开关"><input type="checkbox" class="lbl-ck" ${r.lbl === false ? "" : "checked"}/></td>`
+    const sg = segByNo.get(String(r.no)) || {};
+    html += `<tr data-i="${i}" class="${flash ? "row-flash" : ""}"><td class="grip"><span class="gripd" title="拖动调整顺序（里程随之重新分配）">${ic("grip")}</span></td>`
+      + `<td class="loc"><button type="button" class="btn icon tiny ghost" data-loc="${i}" title="在地图上定位此点（进入地图核对，对照位置修改信息）">${ic("locate", "sm")}</button></td>` + PT_COLS.map(c2 => {
+        const ph = c2.k === "geo" ? (sg.geo || "") : c2.k === "lith" ? (sg.lith || parentOf(r.tz, r.tl, r.ts, r.yl) || "") : "";
+        return `<td class="${c2.num ? "num" : ""}"><input data-k="${c2.k}" value="${esc(r[c2.k])}"${ph ? ` placeholder="${esc(ph)}"` : ""}/></td>`;
+      }).join("")
+      + `<td class="chk"><input type="checkbox" class="lbl-ck" title="地名/点位/高程 标注开关" ${r.lbl === false ? "" : "checked"}/></td>`
       + `<td><span class="tag ${r.manual ? "manual" : ""}">${r.manual ? "手工" : "数据"}</span></td>`
-      + `<td><button class="btn small danger" data-del="${i}">✕</button></td></tr>`;
+      + `<td class="acts"><button type="button" class="btn icon sm ghost danger" data-del="${i}" title="删除此点（5 秒内可撤销）">${ic("trash", "sm")}</button></td></tr>`;
   });
   html += "</tbody>";
   tbl.innerHTML = html;
+  const tap = $("btnTableAutoPts");
+  if (tap) tap.disabled = !(S.useCustom && currentProfile().drawLine.length >= 2);
   if (S.__flashRow != null) {
     const fr = tbl.querySelector("tr.row-flash");
     if (fr) { fr.scrollIntoView({ block: "center" }); setTimeout(() => fr.classList.remove("row-flash"), 2600); }
@@ -1635,7 +2008,7 @@ function renderPointsTable() {
       queueRowEdit(S.table[i], k, v, inp);
     };
   });
-  // 📍 回到地图定位该断面点（地图上可对照位置查看/修改信息）
+  // 表格「定位」：进入地图核对该断面点（地图上可对照位置查看/修改信息）
   tbl.querySelectorAll("button[data-loc]").forEach(b => b.onclick = () => { const r = S.table[+b.dataset.loc]; if (r) reviewEnter(r.no); });
   tbl.querySelectorAll("input.lbl-ck").forEach(ck => ck.onchange = () => {
     const i = +ck.closest("tr").dataset.i;
@@ -1644,15 +2017,17 @@ function renderPointsTable() {
   });
   tbl.querySelectorAll("button[data-del]").forEach(b => b.onclick = async () => {
     pushUndo(snapshotState());
-    // 删除前快照：判断被删行是否为里程首/末点（仅端点删除才修剪剖面线，中间点不影响）
+    // 删除前快照：判断被删行是否为里程首/末点（仅端点删除才修剪断面线，中间点不影响）
     const chsBefore = S.table.map(r => +r.ch).filter(v => isFinite(v));
     const chMinB = chsBefore.length ? Math.min(...chsBefore) : 0;
     const chMaxB = chsBefore.length ? Math.max(...chsBefore) : 0;
-    const row = S.table.splice(+b.dataset.del, 1)[0];
+    const delIdx = +b.dataset.del, prDel = currentProfile();
+    const before = { row: S.table[delIdx], idx: delIdx, line: prDel.drawLine.slice(), pts: prDel.drawPts.slice() };   // 供「撤销删除」
+    const row = S.table.splice(delIdx, 1)[0];
     const wasFirst = row && Math.abs(+row.ch - chMinB) < 0.01;
     const wasLast = row && Math.abs(+row.ch - chMaxB) < 0.01;
     if (S.useCustom && row) {
-      // 自绘模式：同步删除对应剖面点（按 名称/序号 匹配），并把删减后的点集提交后端。
+      // 自绘模式：同步删除对应断面点（按 名称/序号 匹配），并把删减后的点集提交后端。
       // 若不提交，重算会以旧点集为准 → 被删点复活（表格"自动补回"根因）
       const pr = currentProfile();
       const num = String(row.no).replace(/^点/, "");
@@ -1663,7 +2038,7 @@ function renderPointsTable() {
       });
       if (pr.drawPts.length !== before) {
         S.map.pts = pr.drawPts.slice();
-        // 仅当被删的是里程首/末点才修剪对应一侧（删中间点不影响剖面长度）；
+        // 仅当被删的是里程首/末点才修剪对应一侧（删中间点不影响断面长度）；
         // 等距布点的末点里程天然小于线长（尾段不满一个间隔），不能以"末点距线端的差"作修剪判据
         if (pr.drawPts.length >= 2 && pr.drawLine.length >= 2) {
           const chs = S.table.map(r => +r.ch).filter(v => isFinite(v) && v >= 0);
@@ -1680,7 +2055,7 @@ function renderPointsTable() {
             if (a > 1 || bb < lenM - 1) {
               pr.drawLine = trimLineToCh(pr.drawLine, a, bb);
               S.map.draw = pr.drawLine.map(q => [q[0], q[1]]);
-              log(`端点删除：剖面线已修剪至 ${((bb - a) / 1000).toFixed(2)} km`);
+              log(`端点删除：断面线已修剪至 ${((bb - a) / 1000).toFixed(2)} km`);
             }
           }
         }
@@ -1690,17 +2065,18 @@ function renderPointsTable() {
           await commitCustomPoints();
         } catch (e) { log("线/点提交失败: " + e, "err"); }
       } else {
-        log(`未匹配到剖面点（${row.name || "点" + row.no}），表格行已删除；若再次生成该点可能恢复`, "warn");
+        log(`未匹配到断面点（${row.name || "点" + row.no}），表格行已删除；若再次生成该点可能恢复`, "warn");
       }
     }
     renderPointsTable();   // 删除后重渲染（即使自绘同步失败也保证表格更新）
     computeDebounced();    // 重算后 renderFigure 与表格以新结果为准（图/表同步）
+    uiToast(`已删除断面点 ${row.no}${row.name ? "（" + row.name + "）" : ""}`, "撤销", () => undoDeletePoint(before));
   });
   const reorder = (from, to) => {
     if (to < 0 || to >= S.table.length || to === from) return;
     const snap = snapshotState();
     if (S.useCustom) {
-      // 自绘模式：点顺序 = 剖面点数组顺序（几何不变仅排列变化）。必须同步重排 drawPts
+      // 自绘模式：点顺序 = 断面点数组顺序（几何不变仅排列变化）。必须同步重排 drawPts
       // 并提交后端，否则重算以几何为准，顺序被覆盖回原样
       const pr = currentProfile();
       if (pr.drawPts.length === S.table.length) {
@@ -1730,21 +2106,79 @@ function renderPointsTable() {
   bindDragSort(tbl, "tbody tr", (from, to) => reorder(from, to));
 }
 
+/* 撤销上一次删点：表格行放回原位；自绘模式连断面线、断面点一起还原并重新提交后端 */
+function undoDeletePoint(snap) {
+  if (!snap || !snap.row) return;
+  const pr = currentProfile();
+  S.table.splice(Math.min(snap.idx, S.table.length), 0, snap.row);
+  if (S.useCustom && snap.pts) {
+    pr.drawLine = snap.line; pr.drawPts = snap.pts;
+    syncProfileToMap();
+    updateDrawSources();
+    invoke("set_custom_line", { pts: pr.drawLine.map(q => [q[0], q[1]]), epsg: 4326 })
+      .then(() => commitCustomPoints()).then(() => computeDebounced()).catch(e => log("撤销失败: " + e, "err"));
+  } else computeDebounced();
+  renderPointsTable();
+  log(`已撤销删除：断面点 ${snap.row.no}`);
+}
+
+const COLOR_LV_META = {
+  tz: { name: "土种", codeLabel: "土种编号", lvCn: "土种" },
+  ts: { name: "土属", codeLabel: "土属代码", lvCn: "土属" },
+  yl: { name: "亚类", codeLabel: "亚类代码", lvCn: "亚类" },
+  tl: { name: "土类", codeLabel: "土类代码", lvCn: "土类" },
+};
+function levelColorOf(tbl, lv, tz, ts, yl, tl) {
+  const byLv = (tbl && tbl.colorByLevel) || {}, byNm = (tbl && tbl.colorByName) || {};
+  const chain = lv === "tl" ? [["土类", tl]]
+    : lv === "yl" ? [["亚类", yl], ["土类", tl]]
+    : lv === "ts" ? [["土属", ts], ["亚类", yl], ["土类", tl]]
+    : [["土种", tz], ["土属", ts], ["亚类", yl], ["土类", tl]];
+  for (const [k, nm] of chain) {
+    if (!nm) continue;
+    if (byLv[k + "|" + nm]) return byLv[k + "|" + nm];
+    if (byNm[nm]) return byNm[nm];
+  }
+  return "#cccccc";
+}
+function levelCodeRows(all, lv) {
+  if (lv === "tz") return all.map(r => ({ code: r.code, tl: r.tl, yl: r.yl, ts: r.ts, tz: r.tz }));
+  const seen = new Set(), out = [];
+  for (const r of all) {
+    const key = lv === "tl" ? r.tl : lv === "yl" ? `${r.tl}|${r.yl}` : `${r.tl}|${r.yl}|${r.ts}`;
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      code: lv === "tl" ? (r.tl_code || "") : lv === "yl" ? (r.yl_code || "") : (r.ts_code || ""),
+      tl: r.tl, yl: lv === "tl" ? "" : r.yl, ts: (lv === "ts") ? r.ts : "", tz: "",
+    });
+  }
+  return out;
+}
 function renderCodesTable() {
   const tbl = $("codesTable");
   if (!tbl) return;
+  const lv = S.cfg.colorLevel || "tz", meta = COLOR_LV_META[lv] || COLOR_LV_META.tz;
   const useCounty = S.cfg.codeScheme === "county" && S.builtinCounty;
-  const all = useCounty ? S.builtinCounty.codes : S.builtin.codes;
-  const cmap = useCounty ? S.builtinCounty.colorByName : (S.builtin.colorByName || {});
+  const srcTbl = useCounty ? S.builtinCounty : S.builtin;
+  const all = levelCodeRows(srcTbl.codes || [], lv);
   const q = ($("codeSearch")?.value || "").trim();
   const rows = all.filter(r => !q || [r.code, r.tz, r.ts, r.yl, r.tl].some(v => String(v || "").includes(q)));
-  tbl.innerHTML = "<thead><tr><th>编号</th><th>色</th><th>土类</th><th>亚类</th><th>土属</th><th>土种</th></tr></thead><tbody>"
-    + rows.slice(0, 500).map(r => `<tr>
-      <td class="num">${esc(r.code)}</td>
-      <td><span class="swatch" style="background:${esc(cmap[r.tz] || cmap[r.tl] || "#ccc")}"></span></td>
-      <td>${esc(r.tl)}</td><td>${esc(r.yl)}</td><td>${esc(r.ts)}</td><td>${esc(r.tz)}</td></tr>`).join("") + "</tbody>";
+  const cols = lv === "tl" ? "<th>代码</th><th>色</th><th>土类</th>"
+    : lv === "yl" ? "<th>代码</th><th>色</th><th>土类</th><th>亚类</th>"
+    : lv === "ts" ? "<th>代码</th><th>色</th><th>土类</th><th>亚类</th><th>土属</th>"
+    : "<th>编号</th><th>色</th><th>土类</th><th>亚类</th><th>土属</th><th>土种</th>";
+  tbl.innerHTML = `<thead><tr>${cols}</tr></thead><tbody>`
+    + rows.slice(0, 500).map(r => {
+      const col = levelColorOf(srcTbl, lv, r.tz, r.ts, r.yl, r.tl);
+      const cells = lv === "tl" ? `<td>${esc(r.tl)}</td>`
+        : lv === "yl" ? `<td>${esc(r.tl)}</td><td>${esc(r.yl)}</td>`
+        : lv === "ts" ? `<td>${esc(r.tl)}</td><td>${esc(r.yl)}</td><td>${esc(r.ts)}</td>`
+        : `<td>${esc(r.tl)}</td><td>${esc(r.yl)}</td><td>${esc(r.ts)}</td><td>${esc(r.tz)}</td>`;
+      return `<tr><td class="num">${esc(r.code)}</td><td><span class="swatch" style="background:${esc(col)}"></span></td>${cells}</tr>`;
+    }).join("") + "</tbody>";
   const cc = $("codeCount");
-  if (cc) cc.textContent = `${rows.length} 条` + (rows.length > 500 ? "（显示前 500）" : "");
+  if (cc) cc.textContent = `${meta.name}级 ${rows.length} 条` + (rows.length > 500 ? "（显示前 500）" : "");
 }
 
 /* ---------------- 撤销 / 重做 ---------------- */
@@ -1757,6 +2191,7 @@ function pushUndo(prevSnap) {
   UNDO.u.push(prevSnap);
   if (UNDO.u.length > UNDO.cap) UNDO.u.shift();
   UNDO.r.length = 0;
+  markDirty(true);
 }
 function applyState(snap) {
   const s = JSON.parse(snap);
@@ -1765,6 +2200,7 @@ function applyState(snap) {
   buildSidebar(); renderPointsTable();
   if (S.result) renderFigure(S.result);
   computeDebounced();
+  markDirty(true);
 }
 function doUndo() {
   if (!UNDO.u.length) { log("无可撤销操作"); return; }
@@ -1788,6 +2224,7 @@ document.addEventListener("keydown", e => {
     else doUndo();
   }
   else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); doRedo(); }
+  else if (k === "s") { e.preventDefault(); saveProject(false); }
 });
 
 /* ---------------- SVG 渲染引擎 ---------------- */
@@ -1800,27 +2237,38 @@ function el(name, attrs, text) {
 }
 const haloAttr = { "paint-order": "stroke", stroke: "#ffffff", "stroke-width": 3, "stroke-linejoin": "round" };
 
-/* 曲线圆滑：采样点之间按「单调三次 Hermite」拟合圆滑曲线，再与折线按圆滑度混合。
-   曲线经过每个采样点、在相邻采样点之间保持单调（不会冲出采样点范围），只影响绘图，采样高程不变。
-   采样点间距不足约 2.4 图坐标单位时折线已足够平滑，不做加密 */
+/* 曲线圆滑：0 = 原始折线；>0 按图面像素尺度做端点锚定高斯平滑，消除锯齿的同时保留真实峰谷骨架；
+   采样点较稀疏（间距 > 2 px）时叠加单调三次 Hermite 曲线加密，只影响绘图与表面贴合，不改原始 DEM 采样高程 */
 function roundStations(st, rho, pxPerKm) {
   const n = st.length;
   if (!(rho > 0) || n < 3) return st;
-  const sub = Math.floor(pxPerKm * (st[n - 1][0] - st[0][0]) / (n - 1) / 1.2);   // 每段细分数（约 1.2 图坐标单位一点）
-  if (sub < 2 || n * sub > 120000) return st;
+  const span = st[n - 1][0] - st[0][0];
+  if (!(span > 0)) return st;
+  const pxPerSeg = Math.max(0.05, (pxPerKm || 20) * span / (n - 1));
+  const rawY = st.map(p => p[1]);
+  // 1) 图面像素尺度的高斯圆滑（rho=1 约 14px 半宽，保证高密采样下拖滑块同样有清晰圆滑效果）
+  const sigIdx = Math.min(n * 0.12, (rho * 14) / Math.max(pxPerSeg, 0.25));
+  const smY = sigIdx > 0.25 ? smoothArr(rawY, sigIdx) : rawY.slice();
+  const base = st.map((p, i) => {
+    const edge = Math.min(i, n - 1 - i);
+    const w = edge < 2 ? edge / 2 : 1;   // 首尾端点锚定，防止边界高程漂移
+    return [p[0], rawY[i] + (smY[i] - rawY[i]) * w];
+  });
+  // 2) 稀疏采样时叠加单调三次 Hermite 细分，避免宽折线折角
+  const sub = Math.floor(pxPerSeg / 1.2);
+  if (sub < 2 || n * sub > 120000) return base;
   const h = new Array(n - 1), d = new Array(n - 1), m = new Array(n);
   for (let i = 0; i < n - 1; i++) {
-    h[i] = st[i + 1][0] - st[i][0];
-    if (!(h[i] > 0)) return st;
-    d[i] = (st[i + 1][1] - st[i][1]) / h[i];
+    h[i] = base[i + 1][0] - base[i][0];
+    if (!(h[i] > 0)) return base;
+    d[i] = (base[i + 1][1] - base[i][1]) / h[i];
   }
   m[0] = d[0]; m[n - 1] = d[n - 2];
-  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;   // 峰谷处切线归零
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
   const out = [];
   for (let i = 0; i < n - 1; i++) {
-    const x0 = st[i][0], y0 = st[i][1], y1 = st[i + 1][1], dy = y1 - y0, hi = h[i];
+    const x0 = base[i][0], y0 = base[i][1], y1 = base[i + 1][1], dy = y1 - y0, hi = h[i];
     const d0 = d[i], a0 = m[i] / d0, a1 = m[i + 1] / d0;
-    // Fritsch–Carlson 限幅：两端切线（相对割线斜率）平方和不超过 9，保证段内单调
     const k = d0 === 0 ? 0 : (a0 * a0 + a1 * a1 > 9 ? 3 / Math.sqrt(a0 * a0 + a1 * a1) : 1);
     const m0 = k * m[i], m1 = k * m[i + 1];
     for (let j = 0; j < sub; j++) {
@@ -1829,7 +2277,7 @@ function roundStations(st, rho, pxPerKm) {
       out.push([x0 + t * hi, y0 + t * dy + rho * (yh - y0 - t * dy)]);
     }
   }
-  out.push(st[n - 1]);
+  out.push(base[n - 1]);
   return out;
 }
 
@@ -1920,6 +2368,10 @@ const LITH = {
   loess:        { name: "黄土", tint: "#f2e0b4", w: 8, h: 8,       body: "M2 0V8M6 0V8" },
   redclay:      { name: "红土", tint: "#ebc8b0", w: 10, h: 10,     body: "M2.5 0V4M7.5 1.5V6.5M2.5 6.5V10" },
   clay:         { name: "粘土", tint: "#dcd4c6", w: 10, h: 10,     body: "M2.5 1.5V4.2M7.5 2.5V6M4.5 7V9.8" },
+  /* ---- 制图约定：未详 / 不确定岩层（下伏或深部岩性未知时使用；不随倾角旋转，留白疏朗） ---- */
+  unknown:      { name: "未详岩层", tint: "#f2f0eb", w: 22, h: 16, noDip: true, softLine: true, fs: 6.2,
+                  body: "M1.5 4H5.2M13.2 4H16.8M7.5 12H11.2M18.8 12H22M0 12H0.5",
+                  txt: [[9.2, 6.4, "?"], [20.2, 14.4, "?"]] },
 };
 /* 符号库分组（下拉框与图例顺序） */
 const LITH_GROUPS = [
@@ -1991,18 +2443,24 @@ function lithDipOf(d, i, n, base) {
 function lithOptionsHtml(cur) {
   return LITH_GROUPS.map(([g, keys]) => `<optgroup label="${g}">` + keys.map(k => `<option value="${k}"${cur === k ? " selected" : ""}>${LITH[k].name}</option>`).join("") + "</optgroup>").join("");
 }
-/* 下伏岩层的花纹下拉：首项为不填充（指定的花纹已不在库里时回到不填充） */
+/* 下伏岩层的花纹下拉：首项为空白（默认），次项为未详岩层（不确定），再按符号库四类分组 */
 function lithSelectHtml(id, cur) {
-  return `<select id="${id}"><option value="none"${LITH[cur] ? "" : " selected"}>不填充</option>${lithOptionsHtml(cur)}</select>`;
+  const isUnk = cur === "unknown";
+  const isKnown = !!(cur && cur !== "unknown" && LITH[cur]);
+  return `<select id="${id}"><option value="none"${!isUnk && !isKnown ? " selected" : ""}>空白（默认）</option>`
+    + `<option value="unknown"${isUnk ? " selected" : ""}>未详岩层（不确定）</option>${lithOptionsHtml(isKnown ? cur : "")}</select>`;
 }
 /* 花纹单元 → <pattern>（岩层填充与图例共用）。strong：图例里墨色实一些 */
 function lithPatternEl(p, id, scale, dip, strong) {
   const s = scale || 1;
+  const effDip = p.noDip ? 0 : dip;
   const pat = el("pattern", { id, patternUnits: "userSpaceOnUse", width: +(p.w * s).toFixed(3), height: +(p.h * s).toFixed(3) });
-  const tf = ((s !== 1 ? `scale(${s}) ` : "") + (dip ? `rotate(${dip})` : "")).trim();
+  const tf = ((s !== 1 ? `scale(${s}) ` : "") + (effDip ? `rotate(${effDip})` : "")).trim();
   if (tf) pat.setAttribute("patternTransform", tf);
   const op = strong ? 1 : 0.78;
-  const line = { fill: "none", stroke: LITH_INK, "stroke-width": strong ? 0.6 : 0.55, "stroke-linecap": "round", opacity: op };
+  const lineOp = p.softLine ? (strong ? 0.62 : 0.42) : op;
+  const txtOp = p.softLine ? (strong ? 0.88 : 0.68) : (strong ? 1 : 0.9);
+  const line = { fill: "none", stroke: LITH_INK, "stroke-width": strong ? 0.6 : 0.55, "stroke-linecap": "round", opacity: lineOp };
   const ink = { fill: LITH_INK, opacity: op };
   if (p.body) pat.appendChild(el("path", Object.assign({ d: p.body }, line)));
   if (p.thick) pat.appendChild(el("path", Object.assign({ d: p.thick }, line, { "stroke-width": 2.4 })));
@@ -2010,7 +2468,7 @@ function lithPatternEl(p, id, scale, dip, strong) {
   (p.circ || []).forEach(q => pat.appendChild(el("circle", Object.assign({ cx: q[0], cy: q[1], r: q[2] }, line))));
   (p.ell || []).forEach(q => pat.appendChild(el("ellipse", Object.assign({ cx: q[0], cy: q[1], rx: q[2], ry: q[3], transform: `rotate(${q[4]} ${q[0]} ${q[1]})` }, line))));
   (p.triF || []).forEach(q => pat.appendChild(el("path", Object.assign({ d: "M" + triPath(q[0], q[1], q[2], q[3]) + " Z" }, ink))));
-  (p.txt || []).forEach(q => pat.appendChild(el("text", Object.assign({ x: q[0], y: q[1], "font-size": p.fs || 5.8, "font-weight": 700, "text-anchor": "middle", "font-family": LITH_FONT }, ink, { opacity: strong ? 1 : 0.9 }), q[2])));
+  (p.txt || []).forEach(q => pat.appendChild(el("text", Object.assign({ x: q[0], y: q[1], "font-size": p.fs || 5.8, "font-weight": 700, "text-anchor": "middle", "font-family": LITH_FONT }, ink, { opacity: txtOp }), q[2])));
   return pat;
 }
 const DECO = { pick: false };   // 「在图上拖选沟谷」模式
@@ -2056,23 +2514,36 @@ function decoLine(f, xa, xb, step) {
 }
 
 /* 装饰设置的默认值（侧栏重建与渲染前都会兜底，旧项目缺这些字段时回到默认） */
+const VEG_TYPES = { conifer: "针叶林", broadleaf: "阔叶林", shrub: "灌丛", grass: "草地", paddy: "水田", dryland: "旱地" };
 function decoDefaults() {
-  return { riversOn: false, lithOn: false, rivers: [], riverName: true, riverLevel: true,
+  return { riversOn: false, lithOn: true, rivers: [], riverName: true, riverLevel: true,
+    peaksOn: false, peaks: [], peakElev: true,
+    reservoirsOn: false, reservoirs: [], reservoirLevel: true,
+    faultsOn: false, faults: [],
+    vegOn: false, veg: [], vegPickKind: "broadleaf",
     lithRange: "soil", lithTint: true, lithLines: true, lithBases: true, legend: true, lithScale: 1, lithMap: {},
-    dip: 15, dipMode: "view", dips: {}, bndMode: "opposite", bnd: {}, bndBend: false, topT: 42, under1: "none", underT: 28, under2: "none" };
+    dip: 15, dipMode: "view", dips: {}, bndMode: "opposite", bnd: {}, bndBend: false, topT: 15, under1: "unknown", underT: 28, under2: "none" };
 }
 
 /* 装饰方案：岩层单元跟随「母岩母质」行（有分段用分段，否则逐格），算出厚度、倾角、界线、图例版式；全部关闭时各项为 false */
 function decoPlan(c, res, B, segs, axesW) {
   const d = c.deco;
-  const off = { lith: false, rivers: false, legend: false, legH: 0, units: [], bounds: [], items: [] };
-  if (!d || (!d.lithOn && !d.riversOn)) return off;
+  const off = { lith: false, rivers: false, peaks: false, reservoirs: false, faults: false, veg: false, legend: false, legH: 0, units: [], bounds: [], items: [] };
+  if (!d || (!d.lithOn && !d.riversOn && !d.peaksOn && !d.reservoirsOn && !d.faultsOn && !d.vegOn)) return off;
   const totalKm = res.total_km;
-  const P = { lith: !!d.lithOn, rivers: !!(d.riversOn && Array.isArray(d.rivers) && d.rivers.length), legend: false, legH: 0, units: [], bounds: [], items: [], under: [] };
+  const P = {
+    lith: !!d.lithOn,
+    rivers: !!(d.riversOn && Array.isArray(d.rivers) && d.rivers.length),
+    peaks: !!(d.peaksOn && Array.isArray(d.peaks) && d.peaks.length),
+    reservoirs: !!(d.reservoirsOn && Array.isArray(d.reservoirs) && d.reservoirs.length),
+    faults: !!(d.faultsOn && Array.isArray(d.faults) && d.faults.length),
+    veg: !!(d.vegOn && Array.isArray(d.veg) && d.veg.length),
+    legend: false, legH: 0, units: [], bounds: [], items: [], under: [],
+  };
   if (P.lith) {
     const bl = Array.isArray(c.rowBands && c.rowBands.lith) && c.rowBands.lith.length && bandSegsValid(c.rowBands.lith, totalKm) ? c.rowBands.lith : null;
     P.units = bl ? bl.map(sg => ({ a: Math.max(0, +sg.a || 0), b: Math.min(totalKm, +sg.b || totalKm), text: sg.text || "" }))
-      : (segs || []).map((s, i) => ({ a: B[i], b: B[i + 1], text: tblVal(s.no, "lith") || s.lith || parentOf(s.tz, s.tl) || "" }));
+      : (segs || []).map((s, i) => ({ a: B[i], b: B[i + 1], text: tblVal(s.no, "lith") || s.lith || parentOf(s.tz, s.tl, s.ts, s.yl) || "" }));
     const base = +d.dip || 0;
     const toView = (deg) => {   // 「真实倾角」：按垂直夸张换算成图面角度
       if (d.dipMode !== "true" || !(res.ve > 1)) return deg;
@@ -2102,12 +2573,20 @@ function decoPlan(c, res, B, segs, axesW) {
     if (P.bounds.length && d.lithLines !== false) P.items.push({ kind: "bnd", name: "岩层界线（推断）", w: 34 + 8 * 13 + 12 });
   }
   if (P.rivers) P.items.push({ kind: "river", name: "河流", w: 48 + 26 + 26 });
-  P.legend = !!(d.legend !== false && (P.lith || P.rivers) && P.items.length);
-  if (P.legend) {   // 图例：超出图宽换行
-    let x = 72, rows = 1;
-    P.items.forEach(it => { if (x + it.w > axesW - 12) { rows++; x = 14; } x += it.w; });
+  if (P.reservoirs) P.items.push({ kind: "reservoir", name: "水库/湖泊", w: 48 + 64 + 22 });
+  if (P.peaks) P.items.push({ kind: "peak", name: "山峰", w: 32 + 26 + 22 });
+  if (P.faults) P.items.push({ kind: "fault", name: "断层", w: 34 + 26 + 22 });
+  if (P.veg) {
+    const vUsed = [];
+    d.veg.forEach(v => { if (VEG_TYPES[v.kind] && !vUsed.includes(v.kind)) vUsed.push(v.kind); });
+    vUsed.forEach(k => P.items.push({ kind: "veg", vkind: k, name: VEG_TYPES[k], w: 32 + VEG_TYPES[k].length * 13 + 22 }));
+  }
+  P.legend = !!(d.legend !== false && (P.lith || P.rivers || P.peaks || P.reservoirs || P.faults || P.veg) && P.items.length);
+  if (P.legend) {   // 图例：超出图宽换行（紧凑行高 24px）
+    let x = 66, rows = 1;
+    P.items.forEach(it => { if (x + it.w > axesW - 10) { rows++; x = 14; } x += it.w; });
     P.rows = rows;
-    P.legH = 16 + rows * 30 + 10;
+    P.legH = 10 + rows * 24 + 8;
   }
   return P;
 }
@@ -2154,8 +2633,9 @@ function renderLith(svg, defs, P, G, anchor) {
     return p + " Z";
   };
   const patId = (key, dip) => {
-    const s = +d.lithScale || 1, id = "lith-" + key + (dip ? "-" + dip.toFixed(1).replace(".", "_").replace("-", "m") : "") + (s !== 1 ? "-s" + s : "");
-    if (!document.getElementById(id)) defs.appendChild(lithPatternEl(LITH[key], id, s, dip, false));
+    const effDip = LITH[key] && LITH[key].noDip ? 0 : dip;
+    const s = +d.lithScale || 1, id = "lith-" + key + (effDip ? "-" + effDip.toFixed(1).replace(".", "_").replace("-", "m") : "") + (s !== 1 ? "-s" + s : "");
+    if (!document.getElementById(id)) defs.appendChild(lithPatternEl(LITH[key], id, s, effDip, false));
     return id;
   };
   const put = node => (anchor ? anchor.parentNode.insertBefore(node, anchor) : svg.appendChild(node));
@@ -2201,16 +2681,74 @@ function renderLith(svg, defs, P, G, anchor) {
   P.geo = { bounds: bd.map(b => ({ tx: b.tx, ty: b.ty, ey: b.ey })), baseY };
 }
 
-/* 河流符号：像真实河面——底边贴着所选沟谷的地形曲线，上表面是连接首尾的一条缓弯水面线，
-   谷地被水填满，两端竖直封口（首尾处水体有厚度） */
+/* 统一水平水面盆地几何（河流与水库/湖泊共用）：水面恒为绝对水平线，两侧自然收尖贴合地形坡面，无两端垂直封口线 */
+function waterBasinGeom(xs, top, minDepth = 3.5) {
+  const n = xs.length, F = v => (+v).toFixed(2);
+  const maxBot = Math.max(...top);
+  let yW = Math.max(top[0], top[n - 1]);   // 取较低一岸高程为水平水面，确保水体绝不悬空越岸
+  const runs = [];
+  let flatMode = false;
+  if (maxBot - yW >= 1.6) {
+    const wet = top.map(y => y >= yW - 0.15);
+    for (let k = 0; k < n; k++) if (wet[k] && (k === 0 || !wet[k - 1])) { let e = k; while (e + 1 < n && wet[e + 1]) e++; runs.push([k, e]); }
+    for (let r = 1; r < runs.length; r++) if (runs[r][0] - runs[r - 1][1] <= 2) { runs[r - 1][1] = runs[r][1]; runs.splice(r, 1); r--; }
+  }
+  const cross = (k0, k1) => {
+    const f0 = top[k0] - yW, f1 = top[k1] - yW, t = Math.abs(f0 - f1) > 1e-9 ? f0 / (f0 - f1) : 0.5;
+    return [xs[k0] + t * (xs[k1] - xs[k0]), yW];
+  };
+  const bodies = [], surfaces = [];
+  let xL = xs[0], xR = xs[n - 1], maxD = 0;
+  if (runs.length) {
+    xL = Infinity; xR = -Infinity;
+    runs.forEach(([k0, k1]) => {
+      const cs = k0 > 0 ? cross(k0 - 1, k0) : [xs[k0], yW];
+      const ce = k1 < n - 1 ? cross(k1, k1 + 1) : [xs[k1], yW];
+      xL = Math.min(xL, cs[0]); xR = Math.max(xR, ce[0]);
+      let body = `M ${F(cs[0])} ${F(yW)} L ${F(ce[0])} ${F(yW)}`;
+      for (let k = k1; k >= k0; k--) {
+        const yB = Math.max(top[k], yW);
+        maxD = Math.max(maxD, yB - yW);
+        body += ` L ${F(xs[k])} ${F(yB)}`;
+      }
+      bodies.push(body + " Z");
+      surfaces.push(`M ${F(cs[0])} ${F(yW)} L ${F(ce[0])} ${F(yW)}`);
+    });
+  } else {
+    // 选段地势平缓或呈单调坡面（无明显凹谷）：在选段最低处形成贴底浅水平水面，绝不在高坡悬空填水
+    flatMode = true;
+    const d0 = Math.max(minDepth, 2.8);
+    yW = maxBot - d0;
+    let body = "";
+    const wet2 = top.map((y, k) => {
+      const t = k / Math.max(1, n - 1), lens = Math.sin(t * Math.PI);
+      return Math.max(y, yW + d0 * lens * 0.45) >= yW;
+    });
+    let k0 = wet2.findIndex(Boolean), k1 = n - 1;
+    while (k1 > k0 && !wet2[k1]) k1--;
+    if (k0 < 0 || k1 <= k0) { k0 = Math.max(0, Math.floor(n * 0.3)); k1 = Math.min(n - 1, Math.ceil(n * 0.7)); }
+    body = `M ${F(xs[k0])} ${F(yW)} L ${F(xs[k1])} ${F(yW)}`;
+    for (let k = k1; k >= k0; k--) {
+      const t = (k - k0) / Math.max(1, k1 - k0), lens = Math.sin(t * Math.PI);
+      const yB = Math.max(top[k], yW + d0 * lens);
+      maxD = Math.max(maxD, yB - yW);
+      body += ` L ${F(xs[k])} ${F(yB)}`;
+    }
+    bodies.push(body + " Z");
+    surfaces.push(`M ${F(xs[k0])} ${F(yW)} L ${F(xs[k1])} ${F(yW)}`);
+    xL = xs[k0]; xR = xs[k1];
+  }
+  return { yW, bodies, surfaces, xL, xR, maxD, flatMode };
+}
+
+/* 河流符号：与水库/湖泊统一水平水面绘制，贴合沟谷地形曲线自然收尖，无两端垂直线 */
 function renderRivers(svg, P, G) {
   const d = G.c.deco, totalKm = G.res.total_km, defs = svg.querySelector("defs");
   const T = decoTerrain(G), yAt = (x) => T.at(T.sy, x);
   const F = v => (+v).toFixed(2);
   const raw = G.res.stations;
-  const elevAt = km => { let lo = 0, hi = raw.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; raw[m][0] <= km ? lo = m : hi = m; } return raw[lo][1]; };
+  const elevAt = km => { let lo = 0, hi = raw.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; raw[m][0] <= km ? lo = m : hi = m; } const t = (km - raw[lo][0]) / Math.max(raw[hi][0] - raw[lo][0], 1e-9); return raw[lo][1] + t * (raw[hi][1] - raw[lo][1]); };
   const g = el("g", { class: "deco-rivers" });
-  /* 已占用的标注框：断面点的点名与高程标注，河名自动摆放时避开；其后依次放入各河名 */
   const placed = [];
   (G.res.points || []).forEach(p => {
     if ((S.table || []).some(r => String(r.no) === String(p.no) && r.lbl === false)) return;
@@ -2224,21 +2762,11 @@ function renderRivers(svg, P, G) {
     const a = Math.max(0, Math.min(totalKm, +rv.km0 || 0)), b = Math.max(a, Math.min(totalKm, +rv.km1 || 0));
     const xa = G.xpx(a), xb = G.xpx(b), len = xb - xa;
     if (len < 2) { P.geo.rlbl.push(null); return; }
-    const big = !!rv.big, depth = big ? 7 : 3.6, endDepth = depth * 0.5;
+    const big = !!rv.big;
     const xs = []; for (let x = xa; x < xb; x += 1) xs.push(x); xs.push(xb);
     const n = xs.length;
-    const top = smoothArr(xs.map(yAt), 0.9);                        // 底边：沟谷地形曲线
-    /* 水面线：连接首尾两端上方（各抬高 endDepth）的二次曲线，中点略低 → 有比降的河面 */
-    const y0 = top[0] - endDepth, y1 = top[n - 1] - endDepth, my = (y0 + y1) / 2 + depth * 0.3;
-    const surf = xs.map((x, k) => { const t = k / (n - 1); return (1 - t) * (1 - t) * y0 + 2 * (1 - t) * t * my + t * t * y1; });
-    /* 水体 = 水面线以下、地形以上的部分：按「淹没段」分别成图（地形高出水面线处是陆地，不入图） */
-    const wet = top.map((y, k) => y >= surf[k] - 0.25), runs = [];
-    for (let k = 0; k < n; k++) if (wet[k] && (k === 0 || !wet[k - 1])) { let e = k; while (e + 1 < n && wet[e + 1]) e++; runs.push([k, e]); }
-    for (let r = 1; r < runs.length; r++) if (runs[r][0] - runs[r - 1][1] <= 2) { runs[r - 1][1] = runs[r][1]; runs.splice(r, 1); r--; }
-    const cross = (k0, k1) => {                                      // 地形与水面线的交点（k0 干、k1 湿，或反之）
-      const f0 = top[k0] - surf[k0], f1 = top[k1] - surf[k1], t = f0 / (f0 - f1);
-      return [xs[k0] + t * (xs[k1] - xs[k0]), surf[k0] + t * (surf[k1] - surf[k0])];
-    };
+    const top = xs.map(yAt);
+    const wb = waterBasinGeom(xs, top, big ? 5.2 : 3.2);
     const gid = "rivG" + i;
     if (!document.getElementById(gid)) {
       const gr = el("linearGradient", { id: gid, x1: 0, y1: 0, x2: 0, y2: 1 });
@@ -2246,52 +2774,33 @@ function renderRivers(svg, P, G) {
       gr.appendChild(el("stop", { offset: "100%", "stop-color": "#7fb7ea", "stop-opacity": 0.97 }));
       defs.appendChild(gr);
     }
-    const lineC = "#2a7cd2", lineW = big ? 1.6 : 1.2, surfaceD = [], bodyD = [];
-    runs.forEach(([k0, k1]) => {
-      const cs = k0 > 0 ? cross(k0 - 1, k0) : null, ce = k1 < n - 1 ? cross(k1, k1 + 1) : null;
-      let body = "";
-      if (cs) body += `M ${F(cs[0])} ${F(cs[1])} `; else body += `M ${F(xs[k0])} ${F(surf[k0])} `;
-      for (let k = k0; k <= k1; k++) body += `L ${F(xs[k])} ${F(surf[k])} `;
-      if (ce) body += `L ${F(ce[0])} ${F(ce[1])} `;
-      for (let k = k1; k >= k0; k--) body += `L ${F(xs[k])} ${F(top[k])} `;
-      g.appendChild(el("path", { d: body + "Z", fill: `url(#${gid})`, stroke: "none", "stroke-linejoin": "round" }));
-      bodyD.push(body + "Z");
-      surfaceD.push(`M ${F(cs ? cs[0] : xs[k0])} ${F(cs ? cs[1] : surf[k0])} ` + xs.slice(k0, k1 + 1).map((x, j) => `L ${F(x)} ${F(surf[k0 + j])}`).join(" ") + (ce ? ` L ${F(ce[0])} ${F(ce[1])}` : ""));
-    });
-    g.appendChild(el("path", { d: surfaceD.join(" "), fill: "none", stroke: lineC, "stroke-width": lineW, "stroke-linecap": "round", "stroke-linejoin": "round" }));
-    if (bodyD.length) g.appendChild(el("path", { d: bodyD.join(" "), fill: "none", "data-drag": "riverMove", "data-i": i, "data-ui": "1", "pointer-events": "all", style: "cursor:grab" }));   // 拖水体：整条河沿断面平移
-    if (wet[0]) g.appendChild(el("line", { x1: F(xs[0]), y1: F(surf[0]), x2: F(xs[0]), y2: F(top[0]), stroke: lineC, "stroke-width": lineW, "stroke-linecap": "round" }));            // 首尾封口
-    if (wet[n - 1]) g.appendChild(el("line", { x1: F(xb), y1: F(surf[n - 1]), x2: F(xb), y2: F(top[n - 1]), stroke: lineC, "stroke-width": lineW, "stroke-linecap": "round" }));
-    if (big) {                                                      // 波纹：沿水体中线，随曲线转向
+    const lineC = "#2a7cd2", lineW = big ? 1.6 : 1.2;
+    wb.bodies.forEach(bd => g.appendChild(el("path", { d: bd, fill: `url(#${gid})`, stroke: "none", "stroke-linejoin": "round" })));
+    g.appendChild(el("path", { d: wb.surfaces.join(" "), fill: "none", stroke: lineC, "stroke-width": lineW, "stroke-linecap": "round" }));
+    if (wb.bodies.length) g.appendChild(el("path", { d: wb.bodies.join(" "), fill: "none", "data-drag": "riverMove", "data-i": i, "data-ui": "1", "pointer-events": "all", style: "cursor:grab" }));
+    if (big) {                                                      // 水平水面波纹
       let last = -1e9;
       for (let k = 2; k < n - 2; k++) {
-        if (!wet[k] || top[k] - surf[k] < 3.2) continue;
-        const mx = xs[k], myv = (surf[k] + top[k]) / 2;
-        if (mx - last < 13) continue;
+        const dp = top[k] - wb.yW;
+        if (dp < 3.6) continue;
+        const mx = xs[k], myv = wb.yW + dp * 0.48;
+        if (mx - last < 15) continue;
         last = mx;
-        const ang = Math.atan2(surf[k + 1] - surf[k - 1], xs[k + 1] - xs[k - 1]) * 180 / Math.PI;
-        g.appendChild(el("path", { d: "M-3.2 0q1.6 -2 3.2 0t3.2 0", fill: "none", stroke: "#ffffff", "stroke-width": 0.8, "stroke-linecap": "round", opacity: 0.85, transform: `translate(${F(mx)} ${F(myv)}) rotate(${ang.toFixed(1)})` }));
+        g.appendChild(el("path", { d: "M-3.2 0q1.6 -1.6 3.2 0t3.2 0", fill: "none", stroke: "#ffffff", "stroke-width": 0.8, "stroke-linecap": "round", opacity: 0.85, transform: `translate(${F(mx)} ${F(myv)})` }));
       }
     }
-    const dEnd = surf[0] - surf[n - 1];                             // 流向箭头：水面线上指向较低的一端
-    if (Math.abs(dEnd) > 2) {
-      const k = dEnd < 0 ? 0 : n - 1, sgn = dEnd < 0 ? -1 : 1, k2 = dEnd < 0 ? Math.min(n - 1, 4) : Math.max(0, n - 5);
-      let ax = xs[k] - xs[k2], ay = surf[k] - surf[k2]; const L = Math.hypot(ax, ay) || 1; ax /= L; ay /= L;
-      const px = xs[k] + ax * 9 * sgn, py = surf[k] + ay * 9 * sgn, qx = xs[k] + ax * 2.5 * sgn, qy = surf[k] + ay * 2.5 * sgn;
-      g.appendChild(el("path", { d: `M ${F(qx - ay * 2.8)} ${F(qy + ax * 2.8)} L ${F(px)} ${F(py)} L ${F(qx + ay * 2.8)} ${F(qy - ax * 2.8)} Z`, fill: lineC, stroke: "none" }));
-    }
-    /* 名称与水位：各自可开关；居中 / 左移 / 右移三个候选位置里取不压地形且离河流最近的；可在图上拖动（rv.lo 为相对自动位置的偏移） */
-    const cx0 = (xa + xb) / 2, fs = big ? 15.5 : 12.5, showName = d.riverName !== false && rv.name, showLv = d.riverLevel !== false;
-    const half = Math.max(showName ? String(rv.name).length * fs * 1.02 : 0, showLv ? 98 : 0) / 2 + 6;
-    const boxH = showName && showLv ? 34 : 18;
-    const ySurf = Math.min(...surf);
+    /* 名称与水位：各自可开关；居中 / 左移 / 右移三个候选位置里取不压地形且离河流最近的；可在图上拖动 */
+    const cx0 = (wb.xL + wb.xR) / 2, fs = big ? 15 : 12.5, showName = d.riverName !== false && rv.name, showLv = d.riverLevel !== false;
+    const half = Math.max(showName ? String(rv.name).length * fs * 1.02 : 0, showLv ? 86 : 0) / 2 + 6;
+    const boxH = showName && showLv ? 32 : 17;
+    const ySurf = wb.yW;
     let best = null;
     for (const dx of [0, -(len / 2 + half + 10), len / 2 + half + 10]) {
       const lx = cx0 + dx;
       if (lx - half < G.left + 4 || lx + half > G.left + G.axesW - 4) continue;
       let ym = ySurf;
       for (let x = lx - half; x <= lx + half; x += 2) ym = Math.min(ym, yAt(x));
-      for (let lift = 0; lift <= 3; lift++) {                       // 与已放置的河名重叠则整体上移
+      for (let lift = 0; lift <= 3; lift++) {
         const box = { x1: lx - half, x2: lx + half, y1: ym - 5 - boxH, y2: ym - 1 };
         if (!placed.some(b => box.x1 < b.x2 && box.x2 > b.x1 && box.y1 < b.y2 && box.y2 > b.y1)) {
           if (!best || ym > best.ym) best = { x: lx, ym, box };
@@ -2305,65 +2814,230 @@ function renderRivers(svg, P, G) {
     placed.push(best.box);
     const lo = rv.lo || { dx: 0, dy: 0 }, lx = best.x + lo.dx, yb = best.ym - 5 + lo.dy;
     P.geo.rlbl.push(best);
-    if (Math.abs(lx - cx0) > half) {                                // 标注离开河段正上方时加引线
-      const k = lx < cx0 ? 0 : n - 1;
-      g.appendChild(el("line", { x1: F(lx), y1: F(yb + 3), x2: F(xs[k]), y2: F(surf[k]), stroke: "#6aa6dc", "stroke-width": 0.7, "stroke-dasharray": "2 2.4", opacity: 0.9 }));
+    if (Math.abs(lx - cx0) > half) {
+      g.appendChild(el("line", { x1: F(lx), y1: F(yb + 3), x2: F(cx0), y2: F(wb.yW), stroke: "#6aa6dc", "stroke-width": 0.7, "stroke-dasharray": "2 2.4", opacity: 0.9 }));
     }
     if (showName || showLv) {
       const halo = { stroke: "#ffffff", "stroke-width": 3, "paint-order": "stroke", "stroke-linejoin": "round", "text-anchor": "middle", "font-family": RIVER_FONT,
         "data-drag": "riverLbl", "data-i": i, "pointer-events": "all", style: "cursor:move" };
       if (showLv) {
-        let emin = Infinity, emax = -Infinity;
-        for (let km = a; km <= b + 1e-9; km += Math.max((b - a) / 40, 1e-4)) { const e = elevAt(km); emin = Math.min(emin, e); emax = Math.max(emax, e); }
-        const lv = Math.round(emax) - Math.round(emin) > 2 ? `${Math.round(emin)}–${Math.round(emax)}` : String(Math.round(emin));
-        g.appendChild(el("text", Object.assign({ x: F(lx), y: F(yb), "font-size": 11, fill: "#5a90cc" }, halo), `水位 ${lv} m`));
+        const wElev = Math.round(Math.min(elevAt(a), elevAt(b)));
+        g.appendChild(el("text", Object.assign({ x: F(lx), y: F(yb), "font-size": 11, fill: "#5a90cc" }, halo), `水位 ${wElev} m`));
       }
       if (showName) g.appendChild(el("text", Object.assign({ x: F(lx), y: F(yb - (showLv ? 14 : 0)), "font-size": fs, "font-style": "italic", "font-weight": 600, fill: "#1d6cc2", "letter-spacing": 0.5 }, halo), rv.name));
     }
     [0, 1].forEach(end => {                                         // 端点手柄（只在界面上显示，不导出）
       const k = end ? n - 1 : 0;
       const hit = { cx: F(xs[k]), cy: F(top[k]), "data-drag": "riverEnd", "data-i": i, "data-bk": end, "data-ui": "1", "pointer-events": "all", style: "cursor:ew-resize" };
-      g.appendChild(el("circle", Object.assign({}, hit, { r: 14, fill: "rgba(0,0,0,0)" })));                                                                                     // 外圈：放大的可点区域
+      g.appendChild(el("circle", Object.assign({}, hit, { r: 14, fill: "rgba(0,0,0,0)" })));
       g.appendChild(el("circle", Object.assign({}, hit, { r: 5, fill: "#ffffff", stroke: "#2a7cd2", "stroke-width": 1.8 })));
     });
   });
   svg.appendChild(g);
 }
 
-/* 图例：表格下方的一条，花纹 / 河流 / 岩层界线 */
+/* 植被/土地利用极简线稿图标（以 (0,0) 为地表面基点向上绘制，高度约 11~14 px） */
+function vegGlyphEl(kind, x, y) {
+  const g = el("g", { transform: `translate(${x.toFixed(1)} ${y.toFixed(1)})`, fill: "none", stroke: "#4a6b43", "stroke-width": 1.1, "stroke-linecap": "round", "stroke-linejoin": "round" });
+  if (kind === "conifer") {
+    g.appendChild(el("path", { d: "M0 0 v-3 M0 -13 l-3.8 5.2 h2.1 l-2.9 4.8 h9.2 l-2.9 -4.8 h2.1 Z", fill: "#eef5eb" }));
+  } else if (kind === "broadleaf") {
+    g.appendChild(el("path", { d: "M0 0 v-4.8" }));
+    g.appendChild(el("circle", { cx: 0, cy: -8.6, r: 4.1, fill: "#eef5eb" }));
+  } else if (kind === "shrub") {
+    g.appendChild(el("path", { d: "M-4.5 0 q1 -5.2 4.5 -5.5 q3.5 0.3 4.5 5.5 M-2.2 0 l-1.5 -3.6 M0 0 v-5.2 M2.2 0 l1.5 -3.6" }));
+  } else if (kind === "grass") {
+    g.appendChild(el("path", { d: "M-3.5 0 q-1 -4 -2.2 -5.5 M0 0 q0.2 -4.5 0 -7 M3.5 0 q1 -4 2.2 -5.5" }));
+  } else if (kind === "paddy") {
+    g.setAttribute("stroke", "#4f7c58");
+    g.appendChild(el("path", { d: "M-6 0 h12 M-4.5 -2.5 h9 M-2.5 -2.5 l-1 -3.8 M0 -2.5 v-4.5 M2.5 -2.5 l1 -3.8" }));
+  } else {   // dryland
+    g.setAttribute("stroke", "#8c6d3b");
+    g.appendChild(el("path", { d: "M-5.5 0 h11 M-3.2 0 v-5.5 M0 0 v-6.5 M3.2 0 v-5.5 M-4.4 -3.2 l1.2 -1.2 M1.2 -4.2 l-1.2 -1.2" }));
+  }
+  return g;
+}
+/* 植被 / 土地利用示意：沿各段地形线均匀排布极简线稿图标，自动避开断面点三角；支持两端手柄拖动起止 */
+function renderVeg(svg, P, G) {
+  const d = G.c.deco, totalKm = G.res.total_km, T = decoTerrain(G), yAt = x => T.at(T.sy, x), F = v => (+v).toFixed(2);
+  const ptXs = (G.res.points || []).map(p => G.xpx(p.ch_km));
+  const g = el("g", { class: "deco-veg" });
+  (d.veg || []).forEach((v, i) => {
+    if (!VEG_TYPES[v.kind]) return;
+    const a = Math.max(0, Math.min(totalKm, +v.a_km || 0)), b = Math.max(a, Math.min(totalKm, +v.b_km || 0));
+    const xa = G.xpx(a), xb = G.xpx(b);
+    if (xb - xa < 8) return;
+    const step = 24;
+    for (let x = xa + 12; x <= xb - 10; x += step) {
+      if (ptXs.some(px => Math.abs(px - x) < 14)) continue;
+      const y = yAt(x);
+      if (y - 14 < G.topY + 2) continue;
+      const sym = vegGlyphEl(v.kind, x, y - 1.5);
+      sym.setAttribute("pointer-events", "none");
+      g.appendChild(sym);
+    }
+    [0, 1].forEach(end => {
+      const px = end ? xb : xa, py = yAt(px);
+      const hit = { cx: F(px), cy: F(py - 4), "data-drag": "vegEnd", "data-i": i, "data-bk": end, "data-ui": "1", "pointer-events": "all", style: "cursor:ew-resize" };
+      g.appendChild(el("circle", Object.assign({}, hit, { r: 10, fill: "rgba(0,0,0,0)" })));
+      g.appendChild(el("circle", Object.assign({}, hit, { r: 3.6, fill: "#ffffff", stroke: "#4a6b43", "stroke-width": 1.4 })));
+    });
+  });
+  svg.appendChild(g);
+}
+/* 山峰符号：地形峰顶实心三角 ▲ + 山名与海拔，支持拖动移位与拖动文字 */
+function renderPeaks(svg, P, G) {
+  const d = G.c.deco, totalKm = G.res.total_km, T = decoTerrain(G), yAt = x => T.at(T.sy, x);
+  const F = v => (+v).toFixed(2);
+  const raw = G.res.stations;
+  const elevAt = km => { let lo = 0, hi = raw.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; raw[m][0] <= km ? lo = m : hi = m; } const t = (km - raw[lo][0]) / Math.max(raw[hi][0] - raw[lo][0], 1e-9); return raw[lo][1] + t * (raw[hi][1] - raw[lo][1]); };
+  const g = el("g", { class: "deco-peaks" });
+  (d.peaks || []).forEach((pk, i) => {
+    const km = Math.max(0, Math.min(totalKm, +pk.km || 0)), x = G.xpx(km), y = yAt(x);
+    const ev = pk.elev != null && isFinite(+pk.elev) ? +pk.elev : Math.round(elevAt(km));
+    g.appendChild(el("path", { d: `M ${F(x)} ${F(y - 9.5)} L ${F(x + 5.8)} ${F(y + 0.8)} L ${F(x - 5.8)} ${F(y + 0.8)} Z`, fill: "#4b3828", stroke: "#ffffff", "stroke-width": 1.3, "paint-order": "stroke" }));
+    g.appendChild(el("circle", { cx: F(x), cy: F(y - 3), r: 12, fill: "rgba(0,0,0,0)", "data-drag": "peakMove", "data-i": i, "data-ui": "1", "pointer-events": "all", style: "cursor:ew-resize" }));
+    const lo = pk.lo || { dx: 0, dy: 0 }, lx = x + lo.dx, ly = Math.max(G.topY + 14, y - 16 + lo.dy);
+    const halo = { stroke: "#ffffff", "stroke-width": 3, "paint-order": "stroke", "stroke-linejoin": "round", "text-anchor": "middle", "data-drag": "peakLbl", "data-i": i, "pointer-events": "all", style: "cursor:move" };
+    if (d.peakElev !== false) g.appendChild(el("text", Object.assign({ x: F(lx), y: F(ly), "font-size": 11, fill: "#6b5540" }, halo), `${Math.round(ev)} m`));
+    if (pk.name) g.appendChild(el("text", Object.assign({ x: F(lx), y: F(ly - (d.peakElev !== false ? 13 : 0)), "font-size": 12.8, "font-weight": 600, fill: "#3e2d1e" }, halo), pk.name));
+  });
+  svg.appendChild(g);
+}
+/* 水库 / 湖泊符号：与河流共用绝对水平水面盆地填充 + 水平反光短线 + 可选左/右岸大坝梯形符号 */
+function renderReservoirs(svg, P, G) {
+  const d = G.c.deco, totalKm = G.res.total_km, defs = svg.querySelector("defs");
+  const T = decoTerrain(G), yAt = x => T.at(T.sy, x), F = v => (+v).toFixed(2);
+  const raw = G.res.stations;
+  const elevAt = km => { let lo = 0, hi = raw.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; raw[m][0] <= km ? lo = m : hi = m; } const t = (km - raw[lo][0]) / Math.max(raw[hi][0] - raw[lo][0], 1e-9); return raw[lo][1] + t * (raw[hi][1] - raw[lo][1]); };
+  const g = el("g", { class: "deco-reservoirs" });
+  (d.reservoirs || []).forEach((rv, i) => {
+    const a = Math.max(0, Math.min(totalKm, +rv.km0 || 0)), b = Math.max(a, Math.min(totalKm, +rv.km1 || 0));
+    const xa = G.xpx(a), xb = G.xpx(b);
+    if (xb - xa < 4) return;
+    const xs = []; for (let x = xa; x < xb; x += 1) xs.push(x); xs.push(xb);
+    const top = xs.map(yAt);
+    const wb = waterBasinGeom(xs, top, 4.5);
+    const yW = wb.yW;
+    const gid = "resG" + i;
+    if (!document.getElementById(gid)) {
+      const gr = el("linearGradient", { id: gid, x1: 0, y1: 0, x2: 0, y2: 1 });
+      gr.appendChild(el("stop", { offset: "0%", "stop-color": "#c7e7fc", "stop-opacity": 0.94 }));
+      gr.appendChild(el("stop", { offset: "100%", "stop-color": "#5aa0db", "stop-opacity": 0.96 }));
+      defs.appendChild(gr);
+    }
+    wb.bodies.forEach(bd => g.appendChild(el("path", { d: bd, fill: `url(#${gid})`, stroke: "none" })));
+    g.appendChild(el("path", { d: wb.surfaces.join(" "), fill: "none", stroke: "#1d70b8", "stroke-width": 1.6, "stroke-linecap": "round" }));
+    const cx = (wb.xL + wb.xR) / 2, rw = Math.min(26, (wb.xR - wb.xL) * 0.42);
+    if (rw >= 6 && wb.maxD >= 3.5) {
+      g.appendChild(el("line", { x1: F(cx - rw / 2), y1: F(yW + 3.0), x2: F(cx + rw / 2), y2: F(yW + 3.0), stroke: "#ffffff", "stroke-width": 0.9, opacity: 0.85 }));
+      if (wb.maxD >= 6.5) g.appendChild(el("line", { x1: F(cx - rw * 0.3), y1: F(yW + 6.0), x2: F(cx + rw * 0.3), y2: F(yW + 6.0), stroke: "#ffffff", "stroke-width": 0.8, opacity: 0.75 }));
+    }
+    if (rv.dam === "left" || rv.dam === "right") {
+      const dx = rv.dam === "left" ? wb.xL : wb.xR, dir = rv.dam === "left" ? -1 : 1, dh = Math.max(8, Math.min(18, wb.maxD + 4));
+      const dPath = `M ${F(dx)} ${F(yW - 2.5)} L ${F(dx + dir * 3.5)} ${F(yW - 2.5)} L ${F(dx + dir * 7.5)} ${F(yW + dh)} L ${F(dx)} ${F(yW + dh)} Z`;
+      g.appendChild(el("path", { d: dPath, fill: "#7a828a", stroke: "#374151", "stroke-width": 1 }));
+    }
+    if (wb.bodies.length) g.appendChild(el("path", { d: wb.bodies.join(" "), fill: "none", "data-drag": "reservoirMove", "data-i": i, "data-ui": "1", "pointer-events": "all", style: "cursor:grab" }));
+    const wElev = Math.round(Math.min(elevAt(a), elevAt(b)));
+    const lo = rv.lo || { dx: 0, dy: 0 }, lx = cx + lo.dx, ly = Math.max(G.topY + 14, yW - 7 + lo.dy);
+    const halo = { stroke: "#ffffff", "stroke-width": 3, "paint-order": "stroke", "stroke-linejoin": "round", "text-anchor": "middle", "font-family": RIVER_FONT, "data-drag": "reservoirLbl", "data-i": i, "pointer-events": "all", style: "cursor:move" };
+    if (d.reservoirLevel !== false) g.appendChild(el("text", Object.assign({ x: F(lx), y: F(ly), "font-size": 11, fill: "#3b7ec2" }, halo), `蓄水位 ${wElev} m`));
+    if (rv.name) g.appendChild(el("text", Object.assign({ x: F(lx), y: F(ly - (d.reservoirLevel !== false ? 14 : 0)), "font-size": 14, "font-style": "italic", "font-weight": 600, fill: "#135ca8" }, halo), rv.name));
+    [0, 1].forEach(end => {
+      const k = end ? xs.length - 1 : 0;
+      const hit = { cx: F(xs[k]), cy: F(top[k]), "data-drag": "reservoirEnd", "data-i": i, "data-bk": end, "data-ui": "1", "pointer-events": "all", style: "cursor:ew-resize" };
+      g.appendChild(el("circle", Object.assign({}, hit, { r: 12, fill: "rgba(0,0,0,0)" })));
+      g.appendChild(el("circle", Object.assign({}, hit, { r: 4.5, fill: "#ffffff", stroke: "#1d70b8", "stroke-width": 1.6 })));
+    });
+  });
+  svg.appendChild(g);
+}
+/* 断层符号：自地表切至基线的断层线 + 上/下盘半箭头（正断层/逆断层） + 编号，支持拖动位置与倾角 */
+function renderFaults(svg, P, G) {
+  const d = G.c.deco, totalKm = G.res.total_km, T = decoTerrain(G), yAt = x => T.at(T.sy, x), F = v => (+v).toFixed(2);
+  const baseY = G.baseY, g = el("g", { class: "deco-faults" });
+  P.geo = P.geo || {};
+  P.geo.faults = [];
+  (d.faults || []).forEach((ft, i) => {
+    const km = Math.max(0, Math.min(totalKm, +ft.km || 0)), tx = G.xpx(km), ty = yAt(tx);
+    const deg = Math.max(-55, Math.min(55, +ft.dip || 22));
+    const rad = deg * Math.PI / 180;
+    const dy = Math.max(12, baseY - ty), ex = Math.max(G.left, Math.min(G.left + G.axesW, tx + dy * Math.tan(rad))), ey = baseY;
+    P.geo.faults.push({ tx, ty, ex, ey });
+    g.appendChild(el("line", { x1: F(tx), y1: F(ty - 3), x2: F(ex), y2: F(ey), stroke: "#b91c1c", "stroke-width": 2, "stroke-linecap": "round" }));
+    // 上下盘运动半箭头（沿断层中段两侧）
+    const vx = ex - tx, vy = ey - ty, L = Math.hypot(vx, vy) || 1, ux = vx / L, uy = vy / L, nx = -uy, ny = ux;
+    const mx = tx + vx * 0.48, my = ty + vy * 0.48, aLen = Math.min(18, L * 0.25);
+    const hangSign = deg >= 0 ? -1 : 1;   // 上盘所在法向侧（倾角向右下时左侧为下盘、右侧为上盘；nx=-uy<0 故 -nx 为右侧）
+    const rev = ft.kind === "reverse" ? -1 : 1;
+    [-1, 1].forEach(side => {
+      const dir = (side === hangSign ? 1 : -1) * rev;   // 正断层：上盘下降(+u)，下盘相对上升(-u)
+      const ox = mx + nx * side * 5, oy = my + ny * side * 5;
+      const x1 = ox - ux * aLen * 0.5 * dir, y1 = oy - uy * aLen * 0.5 * dir;
+      const x2 = ox + ux * aLen * 0.5 * dir, y2 = oy + uy * aLen * 0.5 * dir;
+      const bx = x2 - ux * 5 * dir + nx * side * 3.5, by = y2 - uy * 5 * dir + ny * side * 3.5;
+      g.appendChild(el("path", { d: `M ${F(x1)} ${F(y1)} L ${F(x2)} ${F(y2)} L ${F(bx)} ${F(by)}`, fill: "none", stroke: "#b91c1c", "stroke-width": 1.3, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+    });
+    if (ft.name) {
+      g.appendChild(el("text", { x: F(tx), y: F(Math.max(G.topY + 13, ty - 9)), "font-size": 12.5, "font-weight": 700, fill: "#b91c1c", "text-anchor": "middle", stroke: "#ffffff", "stroke-width": 3, "paint-order": "stroke" }, ft.name));
+    }
+    g.appendChild(el("line", { x1: F(tx), y1: F(ty), x2: F(ex), y2: F(ey), stroke: "rgba(0,0,0,0)", "stroke-width": 16, "data-drag": "faultDip", "data-i": i, "data-ui": "1", "pointer-events": "stroke", style: "cursor:ew-resize" }));
+    g.appendChild(el("circle", { cx: F(tx), cy: F(ty), r: 10, fill: "rgba(0,0,0,0)", "data-drag": "faultMove", "data-i": i, "data-ui": "1", "pointer-events": "all", style: "cursor:grab" }));
+    g.appendChild(el("circle", { cx: F(tx), cy: F(ty), r: 4, fill: "#ffffff", stroke: "#b91c1c", "stroke-width": 1.6, "data-drag": "faultMove", "data-i": i, "data-ui": "1", "pointer-events": "all", style: "cursor:grab" }));
+  });
+  svg.appendChild(g);
+}
+
+/* 图例：表格下方的一条，花纹 / 河流 / 水库 / 山峰 / 断层 / 植被 / 岩层界线（紧凑出版卡片） */
 function renderLegend(svg, P, G, y0) {
   const d = G.c.deco, defs = svg.querySelector("defs");
   const g = el("g", { class: "deco-legend" });
-  g.appendChild(el("rect", { x: G.left, y: y0, width: G.axesW, height: P.legH, rx: 9, fill: "#fcfbf8", stroke: "#d8d0c2", "stroke-width": 0.9 }));
-  g.appendChild(el("text", { x: G.left + 14, y: y0 + 30, "font-size": 14.5, "font-weight": 700, fill: "#8a5a2b", "letter-spacing": 2 }, "图例"));
-  g.appendChild(el("line", { x1: G.left + 58, y1: y0 + 13, x2: G.left + 58, y2: y0 + P.legH - 13, stroke: "#e3dccf", "stroke-width": 1 }));
-  let x = G.left + 72, row = 0;
+  g.appendChild(el("rect", { x: G.left, y: y0, width: G.axesW, height: P.legH, rx: 3, fill: "#faf8f4", stroke: "#c5bdb0", "stroke-width": 0.9 }));
+  g.appendChild(el("text", { x: G.left + 12, y: y0 + 23.5, "font-size": 13.5, "font-weight": 700, fill: "#6e4722", "letter-spacing": 2 }, "图例"));
+  g.appendChild(el("line", { x1: G.left + 54, y1: y0 + 8, x2: G.left + 54, y2: y0 + P.legH - 8, stroke: "#dfd8cc", "stroke-width": 1 }));
+  let x = G.left + 66, row = 0;
   P.items.forEach(it => {
-    if (x + it.w > G.left + G.axesW - 12) { row++; x = G.left + 14; }
-    const cy = y0 + 16 + row * 30 + 11;
+    if (x + it.w > G.left + G.axesW - 10) { row++; x = G.left + 14; }
+    const cy = y0 + 10 + row * 24 + 9;
     let sw = 0;
     if (it.kind === "lith") {
       const p = LITH[it.key], id = "legLith-" + it.key;
       if (!document.getElementById(id)) defs.appendChild(lithPatternEl(p, id, 1, 0, true));
-      g.appendChild(el("rect", { x, y: cy - 11, width: 36, height: 22, rx: 2.5, fill: d.lithTint !== false ? it.tint : "#ffffff", stroke: "#8d8478", "stroke-width": 0.7 }));
-      g.appendChild(el("rect", { x, y: cy - 11, width: 36, height: 22, rx: 2.5, fill: `url(#${id})`, stroke: "none" }));
-      sw = 36;
+      g.appendChild(el("rect", { x, y: cy - 8.5, width: 34, height: 17, rx: 1.5, fill: d.lithTint !== false ? it.tint : "#ffffff", stroke: "#8d8478", "stroke-width": 0.7 }));
+      g.appendChild(el("rect", { x, y: cy - 8.5, width: 34, height: 17, rx: 1.5, fill: `url(#${id})`, stroke: "none" }));
+      sw = 34;
     } else if (it.kind === "river") {
-      const y = cy - 1, td = `M${x} ${y} q10 -7 20 0 t20 0`, y2 = y + 5;
-      g.appendChild(el("path", { d: td + ` L ${x + 40} ${y2} q-10 5 -20 0 t-20 -5 Z`, fill: "#a9d1f3", stroke: "none" }));
-      g.appendChild(el("path", { d: td, fill: "none", stroke: "#2a7cd2", "stroke-width": 1.6, "stroke-linecap": "round" }));
-      sw = 40;
+      const y = cy - 2;
+      g.appendChild(el("path", { d: `M ${x} ${y} H ${x + 36} Q ${x + 18} ${y + 11} ${x} ${y} Z`, fill: "#a9d1f3", stroke: "none" }));
+      g.appendChild(el("line", { x1: x, y1: y, x2: x + 36, y2: y, stroke: "#2a7cd2", "stroke-width": 1.6, "stroke-linecap": "round" }));
+      sw = 38;
+    } else if (it.kind === "reservoir") {
+      g.appendChild(el("path", { d: `M ${x} ${cy - 3} H ${x + 36} L ${x + 30} ${cy + 6} H ${x + 6} Z`, fill: "#90c8f2", stroke: "none" }));
+      g.appendChild(el("line", { x1: x, y1: cy - 3, x2: x + 36, y2: cy - 3, stroke: "#1d70b8", "stroke-width": 1.6 }));
+      g.appendChild(el("line", { x1: x + 10, y1: cy + 0.5, x2: x + 26, y2: cy + 0.5, stroke: "#ffffff", "stroke-width": 1 }));
+      sw = 38;
+    } else if (it.kind === "peak") {
+      g.appendChild(el("path", { d: `M ${x + 11} ${cy - 6} L ${x + 17} ${cy + 5} L ${x + 5} ${cy + 5} Z`, fill: "#4b3828", stroke: "none" }));
+      sw = 22;
+    } else if (it.kind === "fault") {
+      g.appendChild(el("line", { x1: x + 6, y1: cy - 8, x2: x + 19, y2: cy + 8, stroke: "#b91c1c", "stroke-width": 1.9, "stroke-linecap": "round" }));
+      g.appendChild(el("path", { d: `M ${x + 16} ${cy - 4} L ${x + 20} ${cy + 1} L ${x + 22} ${cy - 1.5}`, fill: "none", stroke: "#b91c1c", "stroke-width": 1.1 }));
+      sw = 25;
+    } else if (it.kind === "veg") {
+      g.appendChild(vegGlyphEl(it.vkind, x + 12, cy + 6));
+      sw = 24;
     } else {
-      g.appendChild(el("line", { x1: x + 6, y1: cy - 11, x2: x + 20, y2: cy + 11, stroke: "#4b4038", "stroke-width": 0.9, "stroke-dasharray": "5 2.6", "stroke-linecap": "round" }));
-      sw = 26;
+      g.appendChild(el("line", { x1: x + 6, y1: cy - 8.5, x2: x + 19, y2: cy + 8.5, stroke: "#4b4038", "stroke-width": 0.9, "stroke-dasharray": "5 2.6", "stroke-linecap": "round" }));
+      sw = 25;
     }
-    g.appendChild(el("text", { x: x + sw + 8, y: cy + 4.6, "font-size": 13, fill: "#3a332d" }, it.name));
+    g.appendChild(el("text", { x: x + sw + 7, y: cy + 4.2, "font-size": 12.5, fill: "#3a332d" }, it.name));
     x += it.w;
   });
   svg.appendChild(g);
 }
 
-/* 「断面装饰」分组：河流符号 / 岩性花纹填充，各自独立开关 */
+/* 「断面装饰」分组：河流 / 山峰 / 水库 / 断层 / 植被 / 岩性花纹填充，各自独立开关 */
 function decoUnitsNow() {
   const svg = $("figure");
   return svg && svg.__dragCtx && svg.__dragCtx.deco ? svg.__dragCtx.deco.units : [];
@@ -2375,29 +3049,90 @@ function decoGroupHtml(c) {
   const rivers = Array.isArray(d.rivers) ? d.rivers : [];
   const riverRows = rivers.map((r, i) => `<div class="row" style="margin-bottom:0"><input type="text" class="fill" value="${esc(r.name)}" placeholder="河流名称" data-rn="${i}" title="河流名称"/>
       <select style="width:58px" data-rl="${i}" title="大河线条粗、小河线条细"><option value="big"${r.big ? " selected" : ""}>大河</option><option value="small"${!r.big ? " selected" : ""}>小河</option></select>
-      <span class="mini" data-rx="${i}" title="删除" style="cursor:pointer">✕</span></div>
+      <button type="button" class="btn icon sm ghost danger" data-rx="${i}" title="删除这条河流">${ic("trash", "sm")}</button></div>
     <div class="row" style="margin-top:2px"><label class="mini" style="min-width:82px;text-align:right;padding-right:8px">起止里程</label>
       <input type="number" step="0.1" value="${+r.km0}" data-ra="${i}" style="flex:1;min-width:0;width:0" title="起点里程 km"/><span class="mini">–</span>
       <input type="number" step="0.1" value="${+r.km1}" data-rb="${i}" style="flex:1;min-width:0;width:0" title="终点里程 km"/></div>`).join("");
+  const peaks = Array.isArray(d.peaks) ? d.peaks : [];
+  const peakRows = peaks.map((pk, i) => `<div class="row" style="margin-bottom:2px"><input type="text" class="fill" value="${esc(pk.name)}" placeholder="山峰名" data-pn="${i}" style="min-width:0;width:0"/>
+      <input type="number" step="0.1" value="${+pk.km}" data-pk="${i}" style="width:68px;flex:none" title="里程 km"/>
+      <button type="button" class="btn icon sm ghost danger" data-px="${i}" title="删除山峰">${ic("trash", "sm")}</button></div>`).join("");
+  const reservoirs = Array.isArray(d.reservoirs) ? d.reservoirs : [];
+  const resRows = reservoirs.map((rv, i) => `<div class="row" style="margin-bottom:0"><input type="text" class="fill" value="${esc(rv.name)}" placeholder="水库/湖泊" data-qn="${i}" style="min-width:0;width:0"/>
+      <select style="width:62px;flex:none" data-qd="${i}" title="大坝位置"><option value="none"${!rv.dam || rv.dam === "none" ? " selected" : ""}>无坝</option><option value="left"${rv.dam === "left" ? " selected" : ""}>左坝</option><option value="right"${rv.dam === "right" ? " selected" : ""}>右坝</option></select>
+      <button type="button" class="btn icon sm ghost danger" data-qx="${i}" title="删除水库">${ic("trash", "sm")}</button></div>
+    <div class="row" style="margin-top:2px"><label class="mini" style="min-width:60px;text-align:right;padding-right:6px">起止</label>
+      <input type="number" step="0.1" value="${+rv.km0}" data-qa="${i}" style="flex:1;min-width:0;width:0"/><span class="mini">–</span>
+      <input type="number" step="0.1" value="${+rv.km1}" data-qb="${i}" style="flex:1;min-width:0;width:0"/></div>`).join("");
+  const faults = Array.isArray(d.faults) ? d.faults : [];
+  const faultRows = faults.map((ft, i) => `<div class="row" style="margin-bottom:0"><input type="text" class="fill" value="${esc(ft.name)}" placeholder="F1" data-fn="${i}" style="min-width:0;width:0"/>
+      <select style="width:66px;flex:none" data-fk="${i}" title="断层性质"><option value="normal"${ft.kind !== "reverse" ? " selected" : ""}>正断层</option><option value="reverse"${ft.kind === "reverse" ? " selected" : ""}>逆断层</option></select>
+      <button type="button" class="btn icon sm ghost danger" data-fx="${i}" title="删除断层">${ic("trash", "sm")}</button></div>
+    <div class="row" style="margin-top:2px"><span class="mini">里程</span><input type="number" step="0.1" value="${+ft.km}" data-fm="${i}" style="flex:1;min-width:0;width:0" title="里程 km"/>
+      <span class="mini">倾角</span><input type="number" step="1" value="${+ft.dip || 22}" data-fd="${i}" style="width:52px;flex:none" title="倾角°"/><span class="mini">°</span></div>`).join("");
+  const vegs = Array.isArray(d.veg) ? d.veg : [];
+  const vegOpts = cur => Object.entries(VEG_TYPES).map(([k, v]) => `<option value="${k}"${cur === k ? " selected" : ""}>${v}</option>`).join("");
+  const vegRows = vegs.map((v, i) => `<div class="row" style="margin-bottom:2px"><select style="width:68px;flex:none" data-vk="${i}">${vegOpts(v.kind)}</select>
+      <input type="number" step="0.1" value="${+v.a_km}" data-va="${i}" style="flex:1;min-width:0;width:0" title="起点 km"/><span class="mini">–</span>
+      <input type="number" step="0.1" value="${+v.b_km}" data-vb="${i}" style="flex:1;min-width:0;width:0" title="终点 km"/>
+      <button type="button" class="btn icon sm ghost danger" data-vx="${i}" title="删除植被段">${ic("trash", "sm")}</button></div>`).join("");
   const unitRows = P.units.map((u, i) => {
     const auto = lithKeyOf(u.text, {}), cur = (d.lithMap || {})[u.text];
     const opts = `<option value=""${cur == null ? " selected" : ""}>${i + 1} · ${auto ? LITH[auto].name : "未匹配"}</option>`
-      + lithOptionsHtml(cur) + `<option value="none"${cur === "none" ? " selected" : ""}>不填充</option>`;
+      + lithOptionsHtml(cur) + `<option value="unknown"${cur === "unknown" ? " selected" : ""}>未详岩层（不确定）</option><option value="none"${cur === "none" ? " selected" : ""}>空白（不填充）</option>`;
     return `<div class="row" style="margin:3px 0"><span class="fill" title="第 ${i + 1} 段母岩母质：${esc(u.text || "—")}（同名的母岩母质一并更改）"><select data-ul="${i}" style="width:100%">${opts}</select></span><input type="number" step="1" value="${String(+lithDipOf(d, i, P.units.length, +d.dip || 0).toFixed(1)).replace(/\.0$/, "")}" data-ud="${i}" style="width:58px" title="本段花纹倾角（度，正值向右下倾）"/><span class="mini lay-unit">°</span></div>`;
   }).join("");
+  const pickRiver = DECO.pick === true || DECO.pick === "river";
+  const pickPeak = DECO.pick === "peak";
+  const pickRes = DECO.pick === "reservoir";
+  const pickFault = DECO.pick === "fault";
+  const pickVeg = DECO.pick === "veg";
   return group("断面装饰", `
     <div class="chips" style="margin-bottom:6px">
+      <label class="chip"><input type="checkbox" id="decoLithOn" ${d.lithOn ? "checked" : ""}/>岩性花纹填充</label>
       <label class="chip"><input type="checkbox" id="decoRiverOn" ${d.riversOn ? "checked" : ""}/>河流符号</label>
-      <label class="chip"><input type="checkbox" id="decoLithOn" ${d.lithOn ? "checked" : ""}/>岩性花纹填充</label></div>
-    <div id="decoRiverBox" style="display:${d.riversOn ? "" : "none"}">
-      <div class="row"><label>添加河流</label><button class="btn small${DECO.pick ? " primary" : ""}" id="btnRiverPick" style="flex:1;min-width:0;padding:4px 0" title="点亮后，在断面图上沿地形线拖选出沟谷范围">${DECO.pick ? "● 请在图上拖选（Esc 取消）" : "📍 在图上拖选沟谷"}</button></div>
-      <div class="mini" style="color:var(--text3);margin:-2px 0 4px">河流符号像真实河面：底边贴着所选沟谷的地形曲线，上面是水面，两端封口；拖动图上的圆点手柄调整起止，拖动河名挪动位置</div>
+      <label class="chip"><input type="checkbox" id="decoPeakOn" ${d.peaksOn ? "checked" : ""}/>山峰</label>
+      <label class="chip"><input type="checkbox" id="decoResOn" ${d.reservoirsOn ? "checked" : ""}/>水库/湖泊</label>
+      <label class="chip"><input type="checkbox" id="decoFaultOn" ${d.faultsOn ? "checked" : ""}/>断层</label>
+      <label class="chip"><input type="checkbox" id="decoVegOn" ${d.vegOn ? "checked" : ""}/>植被示意</label></div>
+    <details open id="decoRiverBox" class="deco-acc" style="display:${d.riversOn ? "" : "none"}">
+      <summary>河流符号<span class="acc-cnt">${rivers.length}</span></summary>
+      <div class="row"><button type="button" class="btn sm${pickRiver ? " primary" : " soft"}" id="btnRiverPick" style="flex:1;min-width:0" title="点亮后，在断面图上沿地形线拖选出沟谷范围">${ic("pencil", "sm")}${pickRiver ? "请在图上拖选（Esc 取消）" : "在图上拖选沟谷"}</button>
+        <button type="button" class="btn sm soft" id="btnAutoValley" style="flex:none" title="按地形显著度自动识别沟谷位置">自动识别</button></div>
+      <div class="mini" style="color:var(--text3);margin:-2px 0 4px">水平水面自然贴合谷坡，拖动圆点调起止、拖河名挪位</div>
       <div id="decoRiverList">${riverRows || '<div class="mini" style="color:var(--text3);margin:2px 0 6px">还没有河流</div>'}</div>
-      <div class="chips" style="margin:4px 0 8px"><label class="chip"><input type="checkbox" id="decoRiverName" ${d.riverName !== false ? "checked" : ""}/>名称</label><label class="chip"><input type="checkbox" id="decoRiverLevel" ${d.riverLevel !== false ? "checked" : ""}/>水位</label></div>
-    </div>
-    <div id="decoLithBox" style="display:${d.lithOn ? "" : "none"}">
+      <div class="chips" style="margin:4px 0 4px"><label class="chip"><input type="checkbox" id="decoRiverName" ${d.riverName !== false ? "checked" : ""}/>名称</label><label class="chip"><input type="checkbox" id="decoRiverLevel" ${d.riverLevel !== false ? "checked" : ""}/>水位</label></div>
+    </details>
+    <details open id="decoPeakBox" class="deco-acc" style="display:${d.peaksOn ? "" : "none"}">
+      <summary>山峰<span class="acc-cnt">${peaks.length}</span></summary>
+      <div class="row"><button type="button" class="btn sm${pickPeak ? " primary" : " soft"}" id="btnPeakPick" style="flex:1;min-width:0" title="点亮后单击地形线附近，自动吸附至局部最高峰">${ic("pencil", "sm")}${pickPeak ? "请单击峰顶（Esc）" : "图上点选山峰"}</button>
+        <button type="button" class="btn sm soft" id="btnAutoPeak" style="flex:none" title="按地形显著度自动识别主要山峰">自动识别</button></div>
+      <div id="decoPeakList">${peakRows || '<div class="mini" style="color:var(--text3);margin:2px 0 4px">还没有山峰</div>'}</div>
+      <div class="chips" style="margin:2px 0 4px"><label class="chip"><input type="checkbox" id="decoPeakElev" ${d.peakElev !== false ? "checked" : ""}/>显示海拔</label></div>
+    </details>
+    <details open id="decoResBox" class="deco-acc" style="display:${d.reservoirsOn ? "" : "none"}">
+      <summary>水库 / 湖泊<span class="acc-cnt">${reservoirs.length}</span></summary>
+      <div class="row"><button type="button" class="btn sm${pickRes ? " primary" : " soft"}" id="btnResPick" style="flex:1;min-width:0" title="点亮后在图上拖选水库/湖泊范围（水平蓄水面）">${ic("pencil", "sm")}${pickRes ? "请拖选水域（Esc）" : "在图上拖选水域"}</button></div>
+      <div id="decoResList">${resRows || '<div class="mini" style="color:var(--text3);margin:2px 0 4px">还没有水库/湖泊</div>'}</div>
+      <div class="chips" style="margin:2px 0 4px"><label class="chip"><input type="checkbox" id="decoResLevel" ${d.reservoirLevel !== false ? "checked" : ""}/>显示蓄水位</label></div>
+    </details>
+    <details open id="decoFaultBox" class="deco-acc" style="display:${d.faultsOn ? "" : "none"}">
+      <summary>断层<span class="acc-cnt">${faults.length}</span></summary>
+      <div class="row"><button type="button" class="btn sm${pickFault ? " primary" : " soft"}" id="btnFaultPick" style="flex:1;min-width:0" title="点亮后单击地形线放置断层（拖动断层线调倾角）">${ic("pencil", "sm")}${pickFault ? "请单击地表（Esc）" : "在图上点选断层"}</button></div>
+      <div id="decoFaultList">${faultRows || '<div class="mini" style="color:var(--text3);margin:2px 0 4px">还没有断层</div>'}</div>
+    </details>
+    <details open id="decoVegBox" class="deco-acc" style="display:${d.vegOn ? "" : "none"}">
+      <summary>植被 / 土地利用<span class="acc-cnt">${vegs.length}</span></summary>
+      <div class="row"><select id="decoVegPickKind" style="width:72px;flex:none" title="手动拖选时添加的植被类型">${vegOpts(d.vegPickKind || "broadleaf")}</select>
+        <button type="button" class="btn sm${pickVeg ? " primary" : " soft"}" id="btnVegPick" style="flex:1;min-width:0" title="点亮后在断面图上拖选区间，手动添加该类植被示意">${ic("pencil", "sm")}${pickVeg ? "请拖选区间（Esc）" : "在图上拖选植被"}</button></div>
+      <div class="row"><button type="button" class="btn sm soft" id="btnAutoVeg" style="flex:1;min-width:0" title="依据各段土类与海拔自动生成植被/土地利用示意">按土类与海拔自动生成</button>
+        <button type="button" class="btn sm soft" id="btnAddVeg" style="flex:none" title="在列表中新增一段植被示意">${ic("plus", "sm")}</button></div>
+      <div id="decoVegList">${vegRows || '<div class="mini" style="color:var(--text3);margin:2px 0 4px">还没有植被示意</div>'}</div>
+    </details>
+    <details open id="decoLithBox" class="deco-acc" style="display:${d.lithOn ? "" : "none"}">
+      <summary>岩性花纹填充<span class="acc-cnt">${P.units.length} 段</span></summary>
       <div class="row"><label>填充范围</label><span class="fill">${selectHtml("decoRange", [{ v: "soil", t: "土层以下" }, { v: "whole", t: "整个地下" }], d.lithRange)}</span></div>
-      <div class="row"><label>表层厚度</label><input type="number" id="decoTopT" min="3" max="100" step="1" value="${d.topT}" style="width:62px" title="表层岩层的厚度（占地形区高度的百分比）：深部岩层不一定与表层相同，默认不填到底；填 100 即到底"/><span class="mini lay-unit">%</span></div>
+      <div class="row"><label>表层厚度</label><input type="number" id="decoTopT" min="3" max="100" step="1" value="${d.topT}" style="width:62px" title="表层岩层的厚度（占地形区高度的百分比）：默认 15%，深部由下伏岩层承接；填 100 即到底"/><span class="mini lay-unit">%</span></div>
       <div class="row"><label>下伏岩层①</label><span class="fill">${lithSelectHtml("decoUnder1", d.under1 || "none")}</span></div>
       <div class="row"><label>①层厚度</label><input type="number" id="decoUnderT" min="3" max="100" step="1" value="${d.underT}" style="width:62px" title="下伏岩层①的厚度（仅在下伏岩层②有花纹时起作用）"/><span class="mini lay-unit">%</span></div>
       <div class="row"><label>下伏岩层②</label><span class="fill">${lithSelectHtml("decoUnder2", d.under2 || "none")}</span></div>
@@ -2414,8 +3149,198 @@ function decoGroupHtml(c) {
       <div class="row"><label>界线形态</label><label class="mini opt"><input type="radio" name="decoBend" value="0"${!d.bndBend ? " checked" : ""}/> 直线</label><label class="mini opt"><input type="radio" name="decoBend" value="1"${d.bndBend ? " checked" : ""}/> 微弯曲</label></div>
       <div class="mini" style="color:var(--text3);margin:-2px 0 3px">逐段花纹与倾角（图上左右拖动界线可单独调整该条界线，双击恢复自动）：</div>
       <div style="max-height:190px;overflow:auto">${unitRows}</div>
-    </div>
-    <div class="mini" style="color:var(--text3);margin-top:4px">花纹依据 GB/T 958《区域地质图图例》，共 ${LITH_KEYS.length} 种，按母岩母质名称自动匹配（可逐段改选）；岩层单元跟随「母岩母质」行的分段</div>`, false);
+    </details>
+    <div class="mini" style="color:var(--text3);margin-top:4px">花纹依据 GB/T 958《区域地质图图例》，共 ${LITH_KEYS.length} 种，按母岩母质名称自动匹配（可逐段改选）；岩层单元跟随「母岩母质」行的分段</div>
+    <div class="panel-foot"><span class="mini"></span><button type="button" class="btn sm ghost" id="btnDecoReset" title="恢复默认装饰设置">${ic("reset", "sm")}恢复默认</button></div>`, true);   // 工作台里独占一个页签，默认展开
+}
+/* 地形显著度极值提取：mode="peak" 找山峰，"valley" 找河谷 */
+function findProminentExtrema(stations, totalKm, mode, maxN = 4) {
+  const inside = (stations || []).filter(s => s[0] >= 0 && s[0] <= totalKm);
+  if (inside.length < 7) return [];
+  const kms = inside.map(s => s[0]), rawE = inside.map(s => s[1]);
+  const sm = smoothArr(rawE, 2);
+  const val = mode === "valley" ? sm.map(v => -v) : sm;
+  const eSpan = Math.max(1, Math.max(...rawE) - Math.min(...rawE));
+  const cands = [];
+  for (let i = 2; i < val.length - 2; i++) {
+    if (kms[i] < totalKm * 0.03 || kms[i] > totalKm * 0.97) continue;
+    if (val[i] >= val[i - 1] && val[i] > val[i + 1] && val[i] >= val[i - 2] && val[i] >= val[i + 2]) {
+      let lMin = val[i], rMin = val[i];
+      for (let j = i - 1; j >= 0; j--) { if (val[j] < lMin) lMin = val[j]; if (val[j] > val[i]) break; }
+      for (let j = i + 1; j < val.length; j++) { if (val[j] < rMin) rMin = val[j]; if (val[j] > val[i]) break; }
+      const prom = val[i] - Math.max(lMin, rMin);
+      if (prom >= eSpan * 0.10) cands.push({ idx: i, km: kms[i], elev: rawE[i], prom });
+    }
+  }
+  cands.sort((a, b) => b.prom - a.prom);
+  const minGap = totalKm * 0.08, picked = [];
+  for (const c of cands) {
+    if (picked.every(p => Math.abs(p.km - c.km) >= minGap)) {
+      picked.push(c);
+      if (picked.length >= maxN) break;
+    }
+  }
+  return picked.sort((a, b) => a.km - b.km);
+}
+function autoDetectPeaks() {
+  if (!S.result) return;
+  const snap = snapshotState();
+  const res = S.result, ext = findProminentExtrema(res.stations, res.total_km, "peak", 4);
+  if (!ext.length) return log("当前断面起伏平缓，未检测到显著山峰");
+  S.cfg.deco.peaksOn = true;
+  S.cfg.deco.peaks = ext.map((p, i) => ({ name: `山峰${i + 1}`, km: +p.km.toFixed(2), elev: Math.round(p.elev) }));
+  pushUndo(snap);
+  buildSidebar(); renderFigure(res);
+  log(`已自动识别 ${ext.length} 座显著山峰`);
+}
+function autoDetectValleys() {
+  if (!S.result) return;
+  const snap = snapshotState();
+  const res = S.result, inside = res.stations.filter(s => s[0] >= 0 && s[0] <= res.total_km);
+  const ext = findProminentExtrema(res.stations, res.total_km, "valley", 3);
+  if (!ext.length) return log("当前断面未检测到显著河谷");
+  S.cfg.deco.riversOn = true;
+  S.cfg.deco.rivers = ext.map((v, i) => {
+    const thr = v.elev + Math.max(8, v.prom * 0.12);
+    let li = v.idx, ri = v.idx;
+    while (li > 0 && inside[li][1] < thr && v.km - inside[li][0] < 2.2) li--;
+    while (ri < inside.length - 1 && inside[ri][1] < thr && inside[ri][0] - v.km < 2.2) ri++;
+    let a = inside[li][0], b = inside[ri][0];
+    const minW = Math.max(res.total_km * 0.015, 0.25);
+    if (b - a < minW) { a = Math.max(0, v.km - minW / 2); b = Math.min(res.total_km, v.km + minW / 2); }
+    return { name: `河谷${i + 1}`, km0: +a.toFixed(2), km1: +b.toFixed(2), big: b - a >= 1.5 };
+  });
+  pushUndo(snap);
+  buildSidebar(); renderFigure(res);
+  log(`已自动识别 ${ext.length} 处显著河谷`);
+}
+function autoGenVeg() {
+  if (!S.result) return;
+  const snap = snapshotState();
+  const segs = S.result.segments || [], ctx = $("figure") && $("figure").__dragCtx;
+  const B = ctx ? ctx.B : segs.map(s => s.x0_km).concat([S.result.total_km]);
+  const pickKind = s => {
+    const tl = s.tl || "", tz = s.tz || "", em = +s.emean || 0;
+    if (tl === "水稻土" || /田$/.test(tz)) return "paddy";
+    if (tl === "山地草甸土" || em >= 2000) return "grass";
+    if (tl === "潮土" || (tl === "紫色土" && em < 900)) return "dryland";
+    if (tl === "黄棕壤" || tl === "棕壤" || em >= 1400) return "conifer";
+    if (tl === "石灰岩土" && (s.emax - s.emin) >= 150) return "shrub";
+    return "broadleaf";
+  };
+  const out = [];
+  segs.forEach((s, i) => {
+    const kind = pickKind(s), a = +(B[i] ?? s.x0_km).toFixed(2), b = +(B[i + 1] ?? s.x1_km).toFixed(2);
+    if (out.length && out[out.length - 1].kind === kind) out[out.length - 1].b_km = b;
+    else out.push({ a_km: a, b_km: b, kind });
+  });
+  S.cfg.deco.vegOn = true;
+  S.cfg.deco.veg = out;
+  pushUndo(snap);
+  buildSidebar(); renderFigure(S.result);
+  log(`已按土类与海拔自动生成 ${out.length} 段植被/土地利用示意`);
+}
+function pickPeakAt(svg, e) {
+  const ctx = svg.__dragCtx, res = S.result;
+  if (!ctx || !res) return;
+  const rect = svg.getBoundingClientRect(), vb = svg.getAttribute("viewBox").split(" ").map(Number);
+  const sc = Math.min(rect.width / vb[2], rect.height / vb[3]) || 1, ox = (rect.width - vb[2] * sc) / 2;
+  const x = Math.min(Math.max((e.clientX - rect.left - ox) / sc, ctx.left), ctx.left + ctx.axesW);
+  const km0 = Math.min(Math.max((x - ctx.left) * ctx.spanKm / ctx.axesW - ctx.ext, 0), res.total_km);
+  const win = Math.max(res.total_km * 0.03, 0.2);
+  let bestKm = km0, bestE = -Infinity;
+  res.stations.forEach(s => { if (s[0] >= Math.max(0, km0 - win) && s[0] <= Math.min(res.total_km, km0 + win) && s[1] > bestE) { bestE = s[1]; bestKm = s[0]; } });
+  const snap = snapshotState();
+  S.cfg.deco.peaks = S.cfg.deco.peaks || [];
+  S.cfg.deco.peaks.push({ name: `山峰${S.cfg.deco.peaks.length + 1}`, km: +bestKm.toFixed(2), elev: Math.round(isFinite(bestE) ? bestE : ctx.elevAtKm(km0)) });
+  DECO.pick = false; svg.style.cursor = "";
+  pushUndo(snap);
+  buildSidebar(); renderFigure(res);
+  log(`已添加山峰（自动吸附局部峰顶 ${bestKm.toFixed(2)} km · ${Math.round(bestE)} m）`);
+}
+function pickFaultAt(svg, e) {
+  const ctx = svg.__dragCtx, res = S.result;
+  if (!ctx || !res) return;
+  const rect = svg.getBoundingClientRect(), vb = svg.getAttribute("viewBox").split(" ").map(Number);
+  const sc = Math.min(rect.width / vb[2], rect.height / vb[3]) || 1, ox = (rect.width - vb[2] * sc) / 2;
+  const x = Math.min(Math.max((e.clientX - rect.left - ox) / sc, ctx.left), ctx.left + ctx.axesW);
+  const km0 = Math.min(Math.max((x - ctx.left) * ctx.spanKm / ctx.axesW - ctx.ext, 0), res.total_km);
+  const snap = snapshotState();
+  S.cfg.deco.faults = S.cfg.deco.faults || [];
+  S.cfg.deco.faults.push({ name: `F${S.cfg.deco.faults.length + 1}`, km: +km0.toFixed(2), dip: 22, kind: "normal" });
+  DECO.pick = false; svg.style.cursor = "";
+  pushUndo(snap);
+  buildSidebar(); renderFigure(res);
+  log(`已添加断层 F${S.cfg.deco.faults.length}（${km0.toFixed(2)} km，拖动断层线可调倾角）`);
+}
+function startReservoirPick(svg, e) {
+  const ctx = svg.__dragCtx, res = S.result;
+  if (!ctx || !res) return;
+  const rect = svg.getBoundingClientRect(), vb = svg.getAttribute("viewBox").split(" ").map(Number);
+  const sc = Math.min(rect.width / vb[2], rect.height / vb[3]) || 1, ox = (rect.width - vb[2] * sc) / 2;
+  const kmAt = ev => { const x = Math.min(Math.max((ev.clientX - rect.left - ox) / sc, ctx.left), ctx.left + ctx.axesW); return (x - ctx.left) * ctx.spanKm / ctx.axesW - ctx.ext; };
+  const g = el("g", { id: "decoPick", "data-ui": "1", "pointer-events": "none" });
+  const rEl = el("rect", { fill: "rgba(90,160,219,0.45)", stroke: "#1d70b8", "stroke-width": 1.2, "stroke-dasharray": "4 3" });
+  g.appendChild(rEl); svg.appendChild(g);
+  const k0 = Math.min(Math.max(kmAt(e), 0), res.total_km);
+  const draw = k1 => {
+    const a = Math.min(k0, k1), b = Math.max(k0, k1), xa = ctx.xpx(a), xb = ctx.xpx(b);
+    const ya = ctx.terrY(a), yb = ctx.terrY(b), yw = Math.min(ya, yb);
+    rEl.setAttribute("x", xa); rEl.setAttribute("y", yw); rEl.setAttribute("width", Math.max(2, xb - xa)); rEl.setAttribute("height", 14);
+  };
+  draw(k0);
+  const move = ev => draw(Math.min(Math.max(kmAt(ev), 0), res.total_km));
+  const up = ev => {
+    svg.removeEventListener("pointermove", move); svg.removeEventListener("pointerup", up); svg.removeEventListener("pointercancel", up);
+    const k1 = ev ? Math.min(Math.max(kmAt(ev), 0), res.total_km) : k0;
+    g.remove(); DECO.pick = false; svg.style.cursor = "";
+    const a = Math.min(k0, k1), b = Math.max(k0, k1);
+    if (b - a >= Math.max(ctx.spanKm * 0.004, 0.02)) {
+      const snap = snapshotState();
+      S.cfg.deco.reservoirs = S.cfg.deco.reservoirs || [];
+      S.cfg.deco.reservoirs.push({ name: "水库", km0: +a.toFixed(3), km1: +b.toFixed(3), dam: "none" });
+      pushUndo(snap);
+      log(`已添加水库/湖泊：${a.toFixed(2)}～${b.toFixed(2)} km`);
+    }
+    buildSidebar(); renderFigure(res);
+  };
+  svg.addEventListener("pointermove", move); svg.addEventListener("pointerup", up); svg.addEventListener("pointercancel", up);
+}
+function startVegPick(svg, e) {
+  const ctx = svg.__dragCtx, res = S.result;
+  if (!ctx || !res) return;
+  const rect = svg.getBoundingClientRect(), vb = svg.getAttribute("viewBox").split(" ").map(Number);
+  const sc = Math.min(rect.width / vb[2], rect.height / vb[3]) || 1, ox = (rect.width - vb[2] * sc) / 2;
+  const kmAt = ev => { const x = Math.min(Math.max((ev.clientX - rect.left - ox) / sc, ctx.left), ctx.left + ctx.axesW); return (x - ctx.left) * ctx.spanKm / ctx.axesW - ctx.ext; };
+  const g = el("g", { id: "decoPick", "data-ui": "1", "pointer-events": "none" });
+  const band = el("path", { fill: "rgba(91,138,72,0.32)", stroke: "#4a6b43", "stroke-width": 1.2, "stroke-dasharray": "4 3" });
+  g.appendChild(band); svg.appendChild(g);
+  const k0 = Math.min(Math.max(kmAt(e), 0), res.total_km);
+  const draw = k1 => {
+    const a = Math.min(k0, k1), b = Math.max(k0, k1), xa = ctx.xpx(a), xb = ctx.xpx(b);
+    const tp = [], bt = [];
+    for (let x = xa; x <= xb; x += 2) { const km = (x - ctx.left) * ctx.spanKm / ctx.axesW - ctx.ext; const y = ctx.terrY(km); tp.push(`${x.toFixed(1)} ${(y - 14).toFixed(1)}`); bt.unshift(`${x.toFixed(1)} ${y.toFixed(1)}`); }
+    if (tp.length) band.setAttribute("d", `M ${tp.join(" L ")} L ${bt.join(" L ")} Z`);
+  };
+  draw(k0);
+  const move = ev => draw(Math.min(Math.max(kmAt(ev), 0), res.total_km));
+  const up = ev => {
+    svg.removeEventListener("pointermove", move); svg.removeEventListener("pointerup", up); svg.removeEventListener("pointercancel", up);
+    const k1 = ev ? Math.min(Math.max(kmAt(ev), 0), res.total_km) : k0;
+    g.remove(); DECO.pick = false; svg.style.cursor = "";
+    const a = Math.min(k0, k1), b = Math.max(k0, k1);
+    if (b - a >= Math.max(ctx.spanKm * 0.006, 0.05)) {
+      const snap = snapshotState();
+      const kind = (S.cfg.deco && S.cfg.deco.vegPickKind) || "broadleaf";
+      S.cfg.deco.vegOn = true;
+      S.cfg.deco.veg = S.cfg.deco.veg || [];
+      S.cfg.deco.veg.push({ a_km: +a.toFixed(2), b_km: +b.toFixed(2), kind });
+      pushUndo(snap);
+      log(`已添加植被「${VEG_TYPES[kind] || kind}」：${a.toFixed(2)}～${b.toFixed(2)} km`);
+    }
+    buildSidebar(); renderFigure(res);
+  };
+  svg.addEventListener("pointermove", move); svg.addEventListener("pointerup", up); svg.addEventListener("pointercancel", up);
 }
 /* 褶皱预设：记下褶皱类型，各段倾角 = 默认倾角 × 位置系数（见 lithDipOf），默认倾角改动随之生效，逐段手动值仍优先 */
 function decoApplyFold(kind) {
@@ -2482,7 +3407,9 @@ function startRiverPick(svg, e) {
   svg.addEventListener("pointercancel", up);
 }
 document.addEventListener("keydown", e => {
-  if (e.key !== "Escape" || !DECO.pick) return;
+  if (e.key !== "Escape") return;
+  if (FIG_ADD.on) { setFigAddMode(false); return; }
+  if (!DECO.pick) return;
   DECO.pick = false;
   $("figure").style.cursor = "";
   if ($("figModal").classList.contains("open")) buildSidebar();
@@ -2567,8 +3494,9 @@ function startFigPan(e) {
   window.addEventListener("blur", () => setSpace(false));
 })();
 
-/* 表层色带厚度是否「自动」：没存过这个开关时，存了正的厚度就按手动、否则自动 */
+/* 表层色带厚度是否「自动」：自动按地形区高度约 3% 取值（薄层土体表皮，不压盖下伏母岩层） */
 function bandAutoOf(L) { return L.terrBandAuto != null ? !!L.terrBandAuto : !(L.terrBandH > 0); }
+function autoTerrBandH(terrainH) { return Math.max(10, Math.round((terrainH || 440) * 0.03)); }
 
 function renderFigure(res) {
   const svg = $("figure");
@@ -2583,12 +3511,14 @@ function renderFigure(res) {
   const rightMargin = (6.4 * 9.5 + 26) * PX;
   const right = figW - rightMargin;
   const axesW = right - left;
-  const terrainH = LAY.terrainH || 470;
-  const topY = 34;
-  const axisGap = 30 * PX;
-  const stripH = LAY.stripH || 46;
-  const rowH = LAY.rowH || 58;
-  const profileRowH = 86;
+  const terrainH = LAY.terrainH || 440;
+  const titleStr = String(LAY.figTitle || "").trim();
+  const topY = titleStr ? 56 : (c.show.endTags ? 30 : 24);
+  const hasSoilStrip = !!(c.show.soilStrip && Array.isArray(res.soil_strip) && res.soil_strip.length);
+  const axisGap = 26 * PX + (hasSoilStrip ? 15 : 0);
+  const stripH = LAY.stripH || 40;
+  const rowH = LAY.rowH || 52;
+  const profileRowH = 82;
 
   const ve = res.ve;
   const stations = roundStations(res.stations, (+c.curveRound || 0) / 100, axesW / (totalKm + 2 * (res.ext_km || 0)));
@@ -2596,7 +3526,7 @@ function renderFigure(res) {
   const disp = stations.map(s => s[1] * ve);
   let maxDisp = -Infinity;
   for (const d of disp) if (d > maxDisp) maxDisp = d;
-  const yTop = dispBase + (maxDisp - dispBase) * (LAY.topPad || 1.28);
+  const yTop = dispBase + (maxDisp - dispBase) * (LAY.topPad || 1.22);
 
   /* --- 分段边界（maximin：中点基础 + 二分最小格宽 + E/La 夹逼） --- */
   const ext = res.ext_km || 0;
@@ -2676,14 +3606,15 @@ function renderFigure(res) {
     if (row.key === "tz") return Math.max(base, tzRowH);
     return base;
   };
-  const tableH = stripH + rowsOn.reduce((a, r) => a + rowHOf(r), 0) + 8;   // 行区紧贴色带，底线紧贴末行（btmY=行区底）
-  const figH = Math.round(topY + terrainH + axisGap + tableH + 26);   // 取整：导出画布与分辨率提示为整数
-  const DEC = decoPlan(c, res, B, segs, axesW);   // 断面装饰方案（岩性花纹 / 河流 / 图例）；图例在表格下方另起一条
-
-  svg.setAttribute("viewBox", `0 0 ${figW} ${figH + DEC.legH}`);
-  svg.setAttribute("width", figW); svg.setAttribute("height", figH + DEC.legH);
-
+  const tableH = stripH + rowsOn.reduce((a, r) => a + rowHOf(r), 0) + 8;   // 行区紧贴色带，底线紧贴末行（tableBot=行区底）
   const tableTop = topY + terrainH + axisGap;
+  const tableBot = tableTop + tableH - 8;
+  const DEC = decoPlan(c, res, B, segs, axesW);   // 断面装饰方案（岩性花纹 / 河流 / 山峰 / 水库 / 断层 / 植被 / 图例）
+  const legY = tableBot + (c.show.scaleText ? 28 : 12);   // 图例紧贴表格/比例尺下方（消除原 40~62px 大白边）
+  const totalH = Math.round(DEC.legend ? (legY + DEC.legH + 14) : (tableBot + (c.show.scaleText ? 28 : 14)));
+
+  svg.setAttribute("viewBox", `0 0 ${figW} ${totalH}`);
+  svg.setAttribute("width", figW); svg.setAttribute("height", totalH);
   const xpx = (km) => left + (km + ext) / spanKm * axesW;
   const ypx = (d) => topY + (yTop - d) / (yTop - dispBase) * terrainH;
 
@@ -2693,7 +3624,7 @@ function renderFigure(res) {
   { let acc = tableTop + stripH; rowsOn.forEach(r => { rowYs.set(r.key, { y: acc, h: rowHOf(r) }); acc += rowHOf(r); }); }
   const bandSpans = rowsOn.map(r => ({ row: r, yv: rowYs.get(r.key) })).filter(x => bandOf(x.row));
 
-  /* --- 地形剖面（两种配色：土种色分段渐变（默认）/ 经典灰渐变） --- */
+  /* --- 地形断面（两种配色：土种色分段渐变（默认）/ 经典灰渐变） --- */
   const terrStyle = LAY.terrStyle === "classic" ? "classic" : "soil";
   // 地形着色段：与色带行一致（土种编号跨格合并时按合并段，否则逐格）
   const terrSegs = (() => {
@@ -2719,14 +3650,14 @@ function renderFigure(res) {
       const col = sg.color || "#b0a99f";
       const g = el("linearGradient", { id: "terrG" + i, x1: 0, y1: 0, x2: 0, y2: 1 });
       g.appendChild(el("stop", { offset: "0%", "stop-color": col, "stop-opacity": "1" }));
-      g.appendChild(el("stop", { offset: "35%", "stop-color": col, "stop-opacity": "0.82" }));
-      g.appendChild(el("stop", { offset: "70%", "stop-color": col, "stop-opacity": "0.36" }));
+      g.appendChild(el("stop", { offset: "55%", "stop-color": col, "stop-opacity": "0.88" }));
+      g.appendChild(el("stop", { offset: "85%", "stop-color": col, "stop-opacity": "0.45" }));
       g.appendChild(el("stop", { offset: "100%", "stop-color": col, "stop-opacity": "0" }));
       defs.appendChild(g);
     });
   }
   svg.appendChild(defs);
-  // 公共几何：段内地形点/边界插值（土种色表层、土类色剖面线共用）
+  // 公共几何：段内地形点/边界插值（土种色表层、土类色断面线共用）
   const kmLo = stations[0][0], kmHi = stations[stations.length - 1][0];
   const dispAt = (km) => {
     const kk = Math.min(Math.max(km, kmLo), kmHi);
@@ -2735,7 +3666,7 @@ function renderFigure(res) {
     const t = (kk - stations[i][0]) / Math.max(stations[i + 1][0] - stations[i][0], 1e-9);
     return disp[i] + t * (disp[i + 1] - disp[i]);
   };
-  const D = bandAutoOf(LAY) ? Math.max(42, Math.round(terrainH * 0.13)) : Math.max(0, Math.round(+LAY.terrBandH || 0));   // 表层色带厚度：自动随地形区高度；手动 0 = 不画
+  const D = bandAutoOf(LAY) ? autoTerrBandH(terrainH) : Math.max(0, Math.round(+LAY.terrBandH || 0));   // 表层色带厚度：自动约 3% 地形区高度；手动 0 = 不画
   const DEC_G = { c, res, st: stations, disp, xpx, ypx, left, axesW, ext, topY, baseY: ypx(dispBase),   // 断面装饰用的几何
     topOff: DEC.lith && c.deco.lithRange !== "whole" ? D * 0.92 : 0 };
   // 段范围：首末段扩展覆盖两端外延区；左右各重叠 0.7px 消除相邻段抗锯齿白缝
@@ -2815,9 +3746,9 @@ function renderFigure(res) {
     ticks.shift();
     ticks.forEach(t => {
       const y = ypx(t * ve);
-      svg.appendChild(el("line", { x1: left, x2: right, y1: y, y2: y, stroke: "#cfcfcf", "stroke-width": 1, "stroke-dasharray": "1,3" }));
-      svg.appendChild(el("line", { x1: left - 5, x2: left, y1: y, y2: y, stroke: "#444", "stroke-width": 1 }));
-      svg.appendChild(el("text", { x: left - 9, y: y + 4.5, "text-anchor": "end", "font-size": 14.6, fill: "#333" }, String(Math.round(t))));
+      svg.appendChild(el("line", { x1: left, x2: right, y1: y, y2: y, stroke: "#ded8ce", "stroke-width": 0.9, "stroke-dasharray": "2,3" }));
+      svg.appendChild(el("line", { x1: left - 5, x2: left, y1: y, y2: y, stroke: "#2f2b27", "stroke-width": 1 }));
+      svg.appendChild(el("text", { x: left - 9, y: y + 4.5, "text-anchor": "end", "font-size": 14, fill: "#3a352f" }, String(Math.round(t))));
     });
     const yl = el("text", { x: 0, y: 0, "font-size": 13.2, fill: "#333", "text-anchor": "middle" }, "高程 (m)");
     yl.setAttribute("transform", `translate(${left - 52 * PX}, ${topY + terrainH / 2}) rotate(-90)`);
@@ -2865,6 +3796,16 @@ function renderFigure(res) {
 
   /* --- 点位标记 + 高程 + 地名 --- */
   const kmOf = (x) => (x - left) * spanKm / axesW - ext;
+  const elevAtKm = (km) => {
+    const raw = res.stations;
+    if (!raw || !raw.length) return 0;
+    let lo = 0, hi = raw.length - 1;
+    if (km <= raw[0][0]) return raw[0][1];
+    if (km >= raw[hi][0]) return raw[hi][1];
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; raw[m][0] <= km ? lo = m : hi = m; }
+    const t = (km - raw[lo][0]) / Math.max(raw[hi][0] - raw[lo][0], 1e-9);
+    return raw[lo][1] + t * (raw[hi][1] - raw[lo][1]);
+  };
   const terrY = (km) => {
     let lo = 0, hi = stations.length - 1;
     if (km <= stations[0][0]) return ypx(disp[0]);
@@ -2873,6 +3814,25 @@ function renderFigure(res) {
     const t = (km - stations[lo][0]) / Math.max(stations[hi][0] - stations[lo][0], 1e-9);
     return ypx(disp[lo] + t * (disp[hi] - disp[lo]));
   };
+  /* --- 土种垂线（可选）与选中土种格区间联动高亮 --- */
+  if (c.show.segGuides && nPts >= 2) {
+    for (let j = 1; j <= nPts - 1; j++) {
+      const gx = xpx(B[j]), gy = terrY(B[j]);
+      svg.appendChild(el("line", { x1: gx, x2: gx, y1: gy, y2: topY + terrainH, stroke: "#7a6c5d", "stroke-width": 0.85, "stroke-dasharray": "3 3", opacity: 0.65, "pointer-events": "none" }));
+    }
+  }
+  if (c.cellSel != null && c.cellSel >= 0 && c.cellSel < nPts) {
+    const ci = c.cellSel, aKm = B[ci], bKm = B[ci + 1], wKm = bKm - aKm;
+    const gx0 = ci === 0 ? left : xpx(aKm), gx1 = ci === nPts - 1 ? right : xpx(bKm);
+    svg.appendChild(el("rect", { x: gx0, y: topY, width: Math.max(1, gx1 - gx0), height: terrainH, fill: "rgba(192,57,43,0.07)", "data-ui": "1", "pointer-events": "none" }));
+    if (ci > 0) svg.appendChild(el("line", { x1: gx0, x2: gx0, y1: terrY(aKm), y2: tableTop, stroke: "#c0392b", "stroke-width": 1.3, "stroke-dasharray": "4 3", "data-ui": "1", "pointer-events": "none" }));
+    if (ci < nPts - 1) svg.appendChild(el("line", { x1: gx1, x2: gx1, y1: terrY(bKm), y2: tableTop, stroke: "#c0392b", "stroke-width": 1.3, "stroke-dasharray": "4 3", "data-ui": "1", "pointer-events": "none" }));
+    const pct = totalKm > 0 ? (wKm / totalKm * 100).toFixed(1) : "0.0";
+    const rTxt = `起止 ${aKm.toFixed(2)}–${bKm.toFixed(2)} km · 宽 ${wKm.toFixed(2)} km (${pct}%)`;
+    const rW = rTxt.length * 7.2 + 16, rX = Math.min(Math.max((gx0 + gx1) / 2 - rW / 2, left + 4), right - rW - 4), rY = topY + 6;
+    svg.appendChild(el("rect", { x: rX, y: rY, width: rW, height: 21, rx: 4, fill: "rgba(192,57,43,0.9)", "data-ui": "1", "pointer-events": "none" }));
+    svg.appendChild(el("text", { x: rX + rW / 2, y: rY + 14.5, "font-size": 11.5, fill: "#fff", "text-anchor": "middle", "data-ui": "1", "pointer-events": "none" }, rTxt));
+  }
   const lblHidden = {};
   S.table.forEach(r => { if (r.lbl === false) lblHidden[String(r.no)] = true; });
   const sortedPts = res.points.slice().sort((a, b) => a.ch_km - b.ch_km);
@@ -2881,8 +3841,11 @@ function renderFigure(res) {
     const cy = terrY(p.ch_km);   // 贴合平滑后高程曲线（原始 DEM 采样点会偏离平滑曲线）
     if (lblHidden[String(p.no)]) return;
     const hintP = svg.__dragCtx && svg.__dragCtx.dragHint && svg.__dragCtx.dragHint.type === "point" && String(svg.__dragCtx.dragHint.no) === String(p.no);
+    if (hintP) {
+      svg.appendChild(el("line", { x1: cx, x2: cx, y1: cy, y2: topY + terrainH, stroke: "#c0392b", "stroke-width": 1.3, "stroke-dasharray": "4 3", "data-ui": "1", "pointer-events": "none" }));
+    }
     svg.appendChild(el("path", { d: `M ${cx} ${cy - 4.5} l ${hintP ? 7 : 5} ${hintP ? 10 : 8} h ${hintP ? -14 : -10} Z`,
-      fill: "#c0392b", stroke: "#7b241c", "stroke-width": hintP ? 2 : 0.7,
+      fill: "#b93228", stroke: "#ffffff", "stroke-width": hintP ? 2 : 1.1, "paint-order": "stroke",
       "data-drag": "point", "data-no": p.no, "pointer-events": "all", style: "cursor:ew-resize" }));
     if (c.show.elev) {
       const elevTxt = p.elev.toFixed(0);
@@ -3063,7 +4026,7 @@ function renderFigure(res) {
             ({ lines, fs: fs2 } = tzFit(v, x1 - x0));
           } else {
             let txt;
-            if (row.key === "lith") txt = tblVal(s.no, "lith") || s.lith || parentOf(s.tz, s.tl) || "—";
+            if (row.key === "lith") txt = tblVal(s.no, "lith") || s.lith || parentOf(s.tz, s.tl, s.ts, s.yl) || "—";
             else if (row.key === "geo") txt = tblVal(s.no, "geo") || s.geo || "—";
             else txt = s[row.key] || "—";
             fs2 = Math.max(6, Math.min(row.key === "lith" ? 13.5 : 15.3, (x1 - x0 - 8) / (String(txt).length * FSTbl)));
@@ -3172,28 +4135,66 @@ function renderFigure(res) {
         }
       });
     });
-    svg.appendChild(el("line", { x1: left, x2: right, y1: stripTop, y2: stripTop, stroke: "#666", "stroke-width": 1.2 }));
-    svg.appendChild(el("line", { x1: left, x2: right, y1: stripTop + stripH, y2: stripTop + stripH, stroke: "#666", "stroke-width": 1.2 }));
+    svg.appendChild(el("line", { x1: left, x2: right, y1: stripTop, y2: stripTop, stroke: "#4a443e", "stroke-width": 1.15 }));
+    svg.appendChild(el("line", { x1: left, x2: right, y1: stripTop + stripH, y2: stripTop + stripH, stroke: "#4a443e", "stroke-width": 1.15 }));
     let ryAcc2 = stripTop + stripH;
     rowsOn.forEach((row) => {
       const rh = rowHOf(row);
       const ry = ryAcc2;
       ryAcc2 += rh;
-      svg.appendChild(el("line", { x1: left, x2: right, y1: ry, y2: ry, stroke: "#999", "stroke-width": 0.7 }));
-      svg.appendChild(el("text", { x: left - 9, y: ry + rh / 2 + 4.5, "font-size": 13.9, fill: "#333", "text-anchor": "end" }, row.label));
+      svg.appendChild(el("line", { x1: left, x2: right, y1: ry, y2: ry, stroke: "#b8b0a4", "stroke-width": 0.75 }));
+      svg.appendChild(el("text", { x: left - 9, y: ry + rh / 2 + 4.5, "font-size": 13.5, fill: "#3a352f", "text-anchor": "end" }, row.label));
     });
-    svg.appendChild(el("line", { x1: left, x2: right, y1: tableTop + tableH - 8, y2: tableTop + tableH - 8, stroke: "#666", "stroke-width": 1.2 }));
-    if (c.rows.find(r => r.key === "code")?.on) {
-      svg.appendChild(el("text", { x: left - 9, y: stripTop + stripH / 2 + 4.5, "font-size": 13.9, fill: "#333", "text-anchor": "end" }, "土种编号"));
+    svg.appendChild(el("line", { x1: left, x2: right, y1: tableBot, y2: tableBot, stroke: "#4a443e", "stroke-width": 1.15 }));
+    const codeRowDef = c.rows.find(r => r.key === "code");
+    if (codeRowDef?.on) {
+      svg.appendChild(el("text", { x: left - 9, y: stripTop + stripH / 2 + 4.5, "font-size": 13.5, fill: "#3a352f", "text-anchor": "end" }, codeRowDef.label || "土种编号"));
     }
   }
 
-  /* --- 四边框线 + 拖拽数值气泡 --- */
-  svg.appendChild(el("line", { x1: left, x2: right, y1: topY, y2: topY, stroke: "#444", "stroke-width": 1.4 }));
-  svg.appendChild(el("line", { x1: left, x2: left, y1: topY, y2: topY + terrainH, stroke: "#444", "stroke-width": 1.4 }));
-  svg.appendChild(el("line", { x1: left, x2: left, y1: tableTop, y2: tableTop + tableH - 8, stroke: "#444", "stroke-width": 1.4 }));
-  svg.appendChild(el("line", { x1: right, x2: right, y1: topY, y2: topY + terrainH, stroke: "#444", "stroke-width": 1.4 }));
-  svg.appendChild(el("line", { x1: right, x2: right, y1: tableTop, y2: tableTop + tableH - 8, stroke: "#444", "stroke-width": 1.4 }));
+  /* --- 四边框线 + 出版级图幅标注（主标题/端点方位/真实土壤带/比例尺注记） + 拖拽数值气泡 --- */
+  svg.appendChild(el("line", { x1: left, x2: right, y1: topY, y2: topY, stroke: "#2f2b27", "stroke-width": 1.35 }));
+  svg.appendChild(el("line", { x1: left, x2: left, y1: topY, y2: topY + terrainH, stroke: "#2f2b27", "stroke-width": 1.35 }));
+  svg.appendChild(el("line", { x1: left, x2: left, y1: tableTop, y2: tableBot, stroke: "#2f2b27", "stroke-width": 1.35 }));
+  svg.appendChild(el("line", { x1: right, x2: right, y1: topY, y2: topY + terrainH, stroke: "#2f2b27", "stroke-width": 1.35 }));
+  svg.appendChild(el("line", { x1: right, x2: right, y1: tableTop, y2: tableBot, stroke: "#2f2b27", "stroke-width": 1.35 }));
+  if (titleStr) {
+    svg.appendChild(el("text", { x: (left + right) / 2, y: 34, "font-size": 20, "font-weight": 700, fill: "#1f1c18", "text-anchor": "middle", "letter-spacing": 1.2 }, titleStr));
+  }
+  if (c.show.endTags) {
+    const dirs8 = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"];
+    const az = ((+res.azimuth || 0) % 360 + 360) % 360;
+    const endW = dirs8[Math.round(az / 45) % 8], startW = dirs8[Math.round(((az + 180) % 360) / 45) % 8];
+    const lTag = `${(LAY.endLeft || "").trim() || "A"}（${startW}）`, rTag = `${(LAY.endRight || "").trim() || "A'"}（${endW}）`;
+    svg.appendChild(el("text", { x: left, y: topY - 8, "font-size": 13.5, "font-weight": 700, fill: "#2a2520", "text-anchor": "start" }, lTag));
+    svg.appendChild(el("text", { x: right, y: topY - 8, "font-size": 13.5, "font-weight": 700, fill: "#2a2520", "text-anchor": "end" }, rTag));
+  }
+  if (hasSoilStrip) {
+    const gStrip = el("g", Object.assign({ class: "soil-strip-ref" }, c.show.soilStripExport ? {} : { "data-ui": "1" }));
+    const sy = tableTop - 13, sh = 9.5;
+    gStrip.appendChild(el("text", { x: left - 9, y: sy + 8.2, "font-size": 11, fill: "#666", "text-anchor": "end" }, "真实土壤带"));
+    res.soil_strip.forEach(sg => {
+      const sx0 = Math.max(left, xpx(sg.a_km)), sx1 = Math.min(right, xpx(sg.b_km));
+      if (sx1 <= sx0 + 0.3) return;
+      const rEl = el("rect", { x: sx0, y: sy, width: sx1 - sx0, height: sh, fill: sg.color || "#e2e8f0", stroke: "none" });
+      rEl.appendChild(el("title", {}, `${sg.tz || sg.tl || "无数据"}（${(+sg.a_km).toFixed(2)}–${(+sg.b_km).toFixed(2)} km）`));
+      gStrip.appendChild(rEl);
+    });
+    gStrip.appendChild(el("rect", { x: left, y: sy, width: axesW, height: sh, fill: "none", stroke: "#888", "stroke-width": 0.6 }));
+    svg.appendChild(gStrip);
+  }
+  if (c.show.scaleText) {
+    const niceS = v => {
+      if (!(v > 0)) return 1000;
+      const p = Math.pow(10, Math.floor(Math.log10(v)) - 1);
+      return Math.max(100, Math.round(v / p) * p);
+    };
+    const physW_m = axesW / 37.795 * 0.01;   // 96 DPI 名义图幅宽度（米）
+    const hDen = niceS((spanKm * 1000) / Math.max(physW_m, 1e-3));
+    const vDen = niceS(hDen / Math.max(ve, 1));
+    const sTxt = `水平比例尺 ≈ 1:${hDen.toLocaleString()}   ·   垂直比例尺 ≈ 1:${vDen.toLocaleString()}（垂直夸张 ${ve}×）`;
+    svg.appendChild(el("text", { x: (left + right) / 2, y: tableBot + 17, "font-size": 12, fill: "#4a443e", "text-anchor": "middle" }, sTxt));
+  }
   if (svg.__dragCtx && svg.__dragCtx.bubble && svg.__dragCtx.bubble.text) {
     const txt = svg.__dragCtx.bubble.text;
     const bw = txt.length * 7.6 + 20;
@@ -3201,11 +4202,16 @@ function renderFigure(res) {
     svg.appendChild(el("rect", { x: bx, y: by, width: bw, height: 24, rx: 4, fill: "rgba(30,30,30,0.88)", "pointer-events": "none" }));
     svg.appendChild(el("text", { x: figW / 2, y: by + 16.5, "font-size": 13, fill: "#fff", "text-anchor": "middle", "pointer-events": "none" }, txt));
   }
-  svg.__dragCtx = { chs, B, autoB: Bauto, deltaJ, epsB, left, spanKm, axesW, ext, res, c, ppk: axesW / spanKm, ypx, topY, terrainH,
+  svg.__dragCtx = { chs, B, autoB: Bauto, deltaJ, epsB, left, spanKm, axesW, ext, res, c, ppk: axesW / spanKm, xpx, ypx, terrY, elevAtKm, topY, terrainH,
     dragHint: svg.__dragCtx ? svg.__dragCtx.dragHint : null,
     bubble: svg.__dragCtx ? svg.__dragCtx.bubble : null, deco: DEC };
+  if (c.cellSel != null && c.cellSel >= 0 && c.cellSel < nPts) syncCellBarVals(c.cellSel, B, totalKm);
+  if (DEC.faults) renderFaults(svg, DEC, DEC_G);
+  if (DEC.veg) renderVeg(svg, DEC, DEC_G);
   if (DEC.rivers) renderRivers(svg, DEC, DEC_G);
-  if (DEC.legend) renderLegend(svg, DEC, DEC_G, figH + 6);
+  if (DEC.reservoirs) renderReservoirs(svg, DEC, DEC_G);
+  if (DEC.peaks) renderPeaks(svg, DEC, DEC_G);
+  if (DEC.legend) renderLegend(svg, DEC, DEC_G, legY);
   // 部位判定（字号/字体族范围共用）：轴刻度（图区左外侧）/ 表格 / 图面标注
   const scopeOf = (t) => {
     const x = +(t.getAttribute("x") || 0), y = +(t.getAttribute("y") || 0);
@@ -3239,15 +4245,114 @@ function renderFigure(res) {
 }
 
 /* ---------------- 统一拖拽引擎（分段线/点位/地名/指针） ---------------- */
+const FIG_ADD = { on: false };   // 「图上加点」模式
+function setFigAddMode(on) {
+  FIG_ADD.on = !!on;
+  if (FIG_ADD.on && DECO.pick) { DECO.pick = false; if ($("figModal").classList.contains("open")) buildSidebar(); }
+  const b = $("btnFigAddPt");
+  if (b) { b.classList.toggle("primary", FIG_ADD.on); b.classList.toggle("soft", !FIG_ADD.on); }
+  const svg = $("figure");
+  if (svg) svg.style.cursor = FIG_ADD.on ? "crosshair" : (DECO.pick ? "crosshair" : "");
+}
+async function addPointAtFigureKm(km) {
+  if (!S.result) return;
+  const k = +Math.max(0, Math.min(S.result.total_km, km)).toFixed(3);
+  const snap = snapshotState();
+  setFigAddMode(false);
+  if (S.useCustom) {
+    const pr = currentProfile();
+    if (!pr || pr.drawLine.length < 2) return log("自绘模式：请先绘制断面线", "err");
+    const lineKm = S.result.flip ? lineLenKm(pr.drawLine) - k : k;
+    const pt = pointAtKm(pr.drawLine, lineKm);
+    const newNo = pr.drawPts.length + 1;
+    pr.drawPts.push([pt[0], pt[1], "地点" + newNo]);
+    S.map.pts = pr.drawPts.slice();
+    updateDrawSources();
+    updateProfileStat();
+    try { await commitCustomPoints(); } catch (e) { log("点提交失败: " + e, "err"); }
+    S.__flashRow = newNo;
+    pushUndo(snap);
+    await compute(true);
+    log(`已在图上 ${k.toFixed(2)} km 处插入「地点${newNo}」`);
+    return;
+  }
+  const no = (S.table.reduce((m, r) => Math.max(m, r.no), 0) || 0) + 1;
+  S.table.push({ no, name: "地点" + no, ch: k, elev: 0, code: "", tz: "", ts: "", yl: "", tl: "", geo: "", profile: "", admin: "", lith: "", manual: true });
+  S.__flashRow = no;
+  pushUndo(snap);
+  renderPointsTable();
+  await autoFillRowFromChainage(S.table.length - 1, k);
+  log(`已在图上 ${k.toFixed(2)} km 处插入「地点${no}」`);
+}
+function nearFigurePoint(ctx, xy, rad = 14) {
+  if (!ctx || !ctx.res || !ctx.xpx || !ctx.terrY) return null;
+  const hidden = new Set((S.table || []).filter(r => r.lbl === false).map(r => String(r.no)));
+  let best = null, bestD = rad;
+  for (const p of (ctx.res.points || [])) {
+    if (hidden.has(String(p.no))) continue;
+    const d = Math.hypot(xy.x - ctx.xpx(p.ch_km), xy.y - ctx.terrY(p.ch_km));
+    if (d <= bestD) { bestD = d; best = p; }
+  }
+  return best;
+}
 let __lastClick = null;
 function bindDragEngine(svg) {
   if (svg.__dragEngine) return;
   svg.__dragEngine = true;
+  svg.addEventListener("pointermove", e => {
+    const ctx0 = svg.__dragCtx;
+    if (ctx0) {
+      const rect = svg.getBoundingClientRect(), vb = svg.getAttribute("viewBox").split(" ").map(Number);
+      const sc = Math.min(rect.width / vb[2], rect.height / vb[3]) || 1;
+      const ox = (rect.width - vb[2] * sc) / 2, oy = (rect.height - vb[3] * sc) / 2;
+      const xy = { x: (e.clientX - rect.left - ox) / sc, y: (e.clientY - rect.top - oy) / sc };
+      if (xy.x >= ctx0.left && xy.x <= ctx0.left + ctx0.axesW && xy.y >= ctx0.topY && xy.y <= ctx0.topY + ctx0.terrainH) {
+        const km = Math.max(0, Math.min(ctx0.res.total_km, (xy.x - ctx0.left) * ctx0.spanKm / ctx0.axesW - ctx0.ext));
+        const ev = ctx0.elevAtKm ? ctx0.elevAtKm(km) : 0;
+        statusRight(`光标：里程 ${km.toFixed(2)} km · DEM 高程 ${Math.round(ev)} m`, true);
+      } else if (S.__statusRightBase) {
+        statusRight(S.__statusRightBase, true);
+      }
+      if (!e.buttons && !DECO.pick && !FIG_ADD.on && !FIGZ.space) {
+        if (e.target.closest("[data-drag]")) svg.style.cursor = "";
+        else svg.style.cursor = nearFigurePoint(ctx0, xy, 14) ? "ew-resize" : "";
+      }
+    }
+  });
+  svg.addEventListener("pointerleave", () => {
+    if (S.__statusRightBase) statusRight(S.__statusRightBase, true);
+  });
   svg.addEventListener("pointerdown", e => {
     if (e.button === 1 || (e.button === 0 && FIGZ.space && FIGZ.z > 0)) { e.preventDefault(); startFigPan(e); return; }   // 放大后平移：中键拖动，或按住空格拖动
+    const ctx0 = svg.__dragCtx;
     const t = e.target.closest("[data-drag]");
-    if (DECO.pick && e.button === 0 && (!t || /^river/.test(t.dataset.drag))) { startRiverPick(svg, e); return; }   // 「在图上拖选沟谷」：按下为起点（从已有河流上起拖也是拖选新河）
-    if (!t) {   // 点击图面空白：清除格子/段选中态与编辑条（点击外部取消，Excel 惯例）
+    if (e.button === 0 && ctx0 && (FIG_ADD.on || (e.altKey && !t && !DECO.pick))) {
+      const rect = svg.getBoundingClientRect(), vb = svg.getAttribute("viewBox").split(" ").map(Number);
+      const sc = Math.min(rect.width / vb[2], rect.height / vb[3]) || 1;
+      const ox = (rect.width - vb[2] * sc) / 2, oy = (rect.height - vb[3] * sc) / 2;
+      const x = (e.clientX - rect.left - ox) / sc, y = (e.clientY - rect.top - oy) / sc;
+      if (x >= ctx0.left && x <= ctx0.left + ctx0.axesW && y >= ctx0.topY - 12 && y <= ctx0.topY + ctx0.terrainH + 12) {
+        e.preventDefault();
+        addPointAtFigureKm((x - ctx0.left) * ctx0.spanKm / ctx0.axesW - ctx0.ext);
+        return;
+      }
+    }
+    if (DECO.pick && e.button === 0) {
+      if ((DECO.pick === true || DECO.pick === "river") && (!t || /^river/.test(t.dataset.drag))) { startRiverPick(svg, e); return; }
+      if (DECO.pick === "reservoir" && (!t || /^reservoir/.test(t.dataset.drag))) { startReservoirPick(svg, e); return; }
+      if (DECO.pick === "peak") { pickPeakAt(svg, e); return; }
+      if (DECO.pick === "fault") { pickFaultAt(svg, e); return; }
+      if (DECO.pick === "veg" && (!t || /^veg/.test(t.dataset.drag))) { startVegPick(svg, e); return; }
+    }
+    const rect = svg.getBoundingClientRect();
+    const vb = svg.getAttribute("viewBox").split(" ").map(Number);
+    const sc = Math.min(rect.width / vb[2], rect.height / vb[3]) || 1;
+    const ox = (rect.width - vb[2] * sc) / 2, oy = (rect.height - vb[3] * sc) / 2;
+    const kmAt = ev => { const x = (ev.clientX - rect.left - ox) / sc; return (x - ctx0.left) * ctx0.spanKm / ctx0.axesW - ctx0.ext; };
+    const xyAt = ev => ({ x: (ev.clientX - rect.left - ox) / sc, y: (ev.clientY - rect.top - oy) / sc });
+    let synPt = null;
+    if (!t && e.button === 0 && ctx0) synPt = nearFigurePoint(ctx0, xyAt(e), 14);
+    if (!t && !synPt) {   // 点击图面空白：清除格子/段选中态与编辑条（点击外部取消，Excel 惯例）
       if (e.button !== 0) return;
       if (S.cfg.cellSel != null || S.cfg.bandSel) {
         S.cfg.cellSel = null; S.cfg.bandSel = null;
@@ -3258,17 +4363,12 @@ function bindDragEngine(svg) {
     }
     if (e.button !== 0) return;
     e.preventDefault();
-    const type = t.dataset.drag;
-    const ctx0 = svg.__dragCtx;
+    const type = synPt ? "point" : t.dataset.drag;
     if (!ctx0) return;
-    const rect = svg.getBoundingClientRect();
-    const vb = svg.getAttribute("viewBox").split(" ").map(Number);
-    const sc = Math.min(rect.width / vb[2], rect.height / vb[3]) || 1;
-    const ox = (rect.width - vb[2] * sc) / 2, oy = (rect.height - vb[3] * sc) / 2;
     try { svg.setPointerCapture(e.pointerId); } catch (_) {}
-    const st = { type, key: t.dataset.j ?? t.dataset.no ?? t.dataset.i, bk: t.dataset.bk || null, bkI: t.dataset.k != null ? +t.dataset.k : -1, snap: snapshotState(), moved: false };
-    const kmAt = ev => { const x = (ev.clientX - rect.left - ox) / sc; return (x - ctx0.left) * ctx0.spanKm / ctx0.axesW - ctx0.ext; };
-    const xyAt = ev => ({ x: (ev.clientX - rect.left - ox) / sc, y: (ev.clientY - rect.top - oy) / sc });
+    const st = synPt
+      ? { type: "point", key: synPt.no, bk: null, bkI: -1, snap: snapshotState(), moved: false }
+      : { type, key: t.dataset.j ?? t.dataset.no ?? t.dataset.i, bk: t.dataset.bk || null, bkI: t.dataset.k != null ? +t.dataset.k : -1, snap: snapshotState(), moved: false };
     st.km0 = kmAt(e); st.xy0 = xyAt(e);   // 按下时的位置：按鼠标位移操作的拖动（河流整体平移、河名）以它为参照
     const move = ev => { if (applyDrag(svg, st, kmAt(ev), xyAt(ev))) st.moved = true; };
     const up = (ev) => {
@@ -3288,7 +4388,7 @@ function bindDragEngine(svg) {
         if (svg.__dragCtx) renderFigure(svg.__dragCtx.res);
         return;
       }
-      afterDragEnd(svg, st);
+      afterDragEnd(svg, st, ev);
       pushUndo(st.snap);
       if (svg.__dragCtx) svg.__dragCtx.dragHint = null;   // 拖动结束清高亮，避免红线残留
       renderFigure(svg.__dragCtx.res);
@@ -3321,10 +4421,12 @@ function applyDrag(svg, st, km, xy) {
     const v = Math.min(Math.max(km, lo), hi);
     if (Math.abs(v - p.ch_km) < 1e-6) return false;
     p.ch_km = v;
+    const liveElev = ctx.elevAtKm ? ctx.elevAtKm(v) : p.elev;
+    p.elev = +liveElev.toFixed(1);
     const row = S.table.find(r => String(r.no) === String(p.no));
-    if (row) { row.ch = +v.toFixed(3); row.manual = true; }
-    ctx.dragHint = { type: "point", no: p.no };
-    ctx.bubble = { text: `${p.name || "点" + p.no} ｜ 里程 ${v.toFixed(2)} km` };
+    if (row) { row.ch = +v.toFixed(3); row.elev = +liveElev.toFixed(1); row.manual = true; }
+    ctx.dragHint = { type: "point", no: p.no, km: v, elev: liveElev };
+    ctx.bubble = { text: `${p.name || "点" + p.no} ｜ 里程 ${v.toFixed(2)} km · 高程 ${Math.round(liveElev)} m（按住 Shift 仅移位）` };
   } else if (st.type === "name") {
     const p = ctx.res.points.find(q => String(q.no) === String(st.key));
     if (!p) return false;
@@ -3395,12 +4497,85 @@ function applyDrag(svg, st, km, xy) {
     c.deco.bnd[i] = deg;
     ctx.dragHint = { type: "bnd", i };
     ctx.bubble = { text: `岩层界线 ${i} ｜ ${Math.abs(deg).toFixed(0)}°（${deg > 0.5 ? "下端向右" : deg < -0.5 ? "下端向左" : "竖直"}）· 双击恢复自动` };
+  } else if (st.type === "peakMove") {
+    const pk = (c.deco && c.deco.peaks || [])[+st.key];
+    if (!pk) return false;
+    const v = Math.min(Math.max(km, 0), ctx.res.total_km);
+    if (Math.abs(v - pk.km) < 1e-4) return false;
+    pk.km = +v.toFixed(2);
+    pk.elev = Math.round(ctx.elevAtKm ? ctx.elevAtKm(v) : pk.elev);
+    ctx.bubble = { text: `${pk.name || "山峰"} ｜ ${pk.km.toFixed(2)} km · ${pk.elev} m` };
+  } else if (st.type === "peakLbl") {
+    const pk = (c.deco && c.deco.peaks || [])[+st.key];
+    if (!pk) return false;
+    if (!st.lo0) st.lo0 = pk.lo ? { dx: pk.lo.dx, dy: pk.lo.dy } : { dx: 0, dy: 0 };
+    pk.lo = { dx: +(st.lo0.dx + xy.x - st.xy0.x).toFixed(1), dy: +(st.lo0.dy + xy.y - st.xy0.y).toFixed(1) };
+  } else if (st.type === "reservoirEnd") {
+    const rv = (c.deco && c.deco.reservoirs || [])[+st.key];
+    if (!rv) return false;
+    const k = st.bk === "1" ? "km1" : "km0", minLen = Math.max(ctx.res.total_km * 0.002, 0.02);
+    const v = Math.min(Math.max(km, 0), ctx.res.total_km);
+    const nv = k === "km1" ? Math.max(v, rv.km0 + minLen) : Math.min(v, rv.km1 - minLen);
+    if (Math.abs(nv - rv[k]) < 1e-6) return false;
+    rv[k] = +nv.toFixed(3);
+    ctx.bubble = { text: `${rv.name || "水库"} ｜ ${k === "km1" ? "终点" : "起点"} ${nv.toFixed(2)} km` };
+  } else if (st.type === "reservoirMove") {
+    const rv = (c.deco && c.deco.reservoirs || [])[+st.key];
+    if (!rv) return false;
+    if (!st.rv0) st.rv0 = { a: rv.km0, len: rv.km1 - rv.km0 };
+    const a = Math.max(0, Math.min(st.rv0.a + (km - st.km0), ctx.res.total_km - st.rv0.len));
+    if (Math.abs(a - rv.km0) < 1e-6) return false;
+    rv.km0 = +a.toFixed(3); rv.km1 = +(a + st.rv0.len).toFixed(3);
+    ctx.bubble = { text: `${rv.name || "水库"} ｜ ${rv.km0.toFixed(2)}–${rv.km1.toFixed(2)} km` };
+  } else if (st.type === "reservoirLbl") {
+    const rv = (c.deco && c.deco.reservoirs || [])[+st.key];
+    if (!rv) return false;
+    if (!st.lo0) st.lo0 = rv.lo ? { dx: rv.lo.dx, dy: rv.lo.dy } : { dx: 0, dy: 0 };
+    rv.lo = { dx: +(st.lo0.dx + xy.x - st.xy0.x).toFixed(1), dy: +(st.lo0.dy + xy.y - st.xy0.y).toFixed(1) };
+  } else if (st.type === "faultMove") {
+    const ft = (c.deco && c.deco.faults || [])[+st.key];
+    if (!ft) return false;
+    const v = Math.min(Math.max(km, 0), ctx.res.total_km);
+    if (Math.abs(v - ft.km) < 1e-4) return false;
+    ft.km = +v.toFixed(2);
+    ctx.bubble = { text: `断层 ${ft.name || ""} ｜ ${ft.km.toFixed(2)} km` };
+  } else if (st.type === "faultDip") {
+    const ft = (c.deco && c.deco.faults || [])[+st.key], fg = ctx.deco && ctx.deco.geo && ctx.deco.geo.faults ? ctx.deco.geo.faults[+st.key] : null;
+    if (!ft || !fg) return false;
+    const deg = Math.max(-55, Math.min(55, +(Math.atan2(xy.x - fg.tx, Math.max(xy.y - fg.ty, 1)) * 180 / Math.PI).toFixed(1)));
+    if (ft.dip === deg) return false;
+    ft.dip = deg;
+    ctx.bubble = { text: `断层 ${ft.name || ""} ｜ 倾角 ${deg.toFixed(0)}°（双击恢复默认）` };
+  } else if (st.type === "vegEnd") {
+    const vg = (c.deco && c.deco.veg || [])[+st.key];
+    if (!vg) return false;
+    const k = st.bk === "1" ? "b_km" : "a_km", minLen = Math.max(ctx.res.total_km * 0.005, 0.05);
+    const v = Math.min(Math.max(km, 0), ctx.res.total_km);
+    const nv = k === "b_km" ? Math.max(v, vg.a_km + minLen) : Math.min(v, vg.b_km - minLen);
+    if (Math.abs(nv - vg[k]) < 1e-4) return false;
+    vg[k] = +nv.toFixed(2);
+    ctx.bubble = { text: `${VEG_TYPES[vg.kind] || "植被"} ｜ ${vg.a_km.toFixed(2)}–${vg.b_km.toFixed(2)} km` };
   } else return false;
   renderFigure(ctx.res);
   return true;
 }
-function afterDragEnd(svg, st) {
-  if (st.type === "point") computeDebounced();
+function afterDragEnd(svg, st, ev) {
+  if (st.type === "point") {
+    const idx = S.table.findIndex(r => String(r.no) === String(st.key));
+    if (idx >= 0) {
+      if (ev && ev.shiftKey) {
+        renderPointsTable();
+        computeDebounced();
+        log(`点「${S.table[idx].name || S.table[idx].no}」已移至 ${S.table[idx].ch.toFixed(2)} km（按住 Shift 保留原土种属性）`);
+      } else {
+        autoFillRowFromChainage(idx, S.table[idx].ch);
+      }
+    } else {
+      computeDebounced();
+    }
+  } else if (/^(peak|reservoir|fault|veg)/.test(st.type) && $("figModal").classList.contains("open")) {
+    buildSidebar();
+  }
 }
 function onDragDblClick(svg, st, xy) {
   const ctx = svg.__dragCtx;
@@ -3447,6 +4622,18 @@ function onDragDblClick(svg, st, xy) {
     const rv = (c.deco.rivers || [])[+st.key];
     if (rv) delete rv.lo;
     log("河名标注已恢复自动摆放");
+  } else if (st.type === "peakLbl") {
+    const pk = (c.deco.peaks || [])[+st.key];
+    if (pk) delete pk.lo;
+    log("山峰标注已恢复自动位置");
+  } else if (st.type === "reservoirLbl") {
+    const rv = (c.deco.reservoirs || [])[+st.key];
+    if (rv) delete rv.lo;
+    log("水库标注已恢复自动位置");
+  } else if (st.type === "faultDip") {
+    const ft = (c.deco.faults || [])[+st.key];
+    if (ft) ft.dip = 22;
+    log("断层倾角已恢复默认 22°");
   } else return;
 }
 function selectCell(i) {
@@ -3473,6 +4660,19 @@ function selectBandCell(key, k) {
   if (inp) { inp.value = segsB[k].text == null ? "" : String(segsB[k].text); }
   if (S.result) renderFigure(S.result);
 }
+function syncCellBarVals(i, B, totalKm) {
+  const sInp = $("cellStartKm"), eInp = $("cellEndKm"), wSp = $("cellWidthKm");
+  if (!sInp || !eInp || !B || i < 0 || i + 1 >= B.length) return;
+  const a = B[i], b = B[i + 1], w = b - a;
+  sInp.value = (+a).toFixed(2);
+  eInp.value = (+b).toFixed(2);
+  sInp.disabled = (i === 0);
+  eInp.disabled = (i === B.length - 2);
+  if (wSp) {
+    const pct = totalKm > 0 ? (w / totalKm * 100).toFixed(1) : "0.0";
+    wSp.textContent = `宽 ${w.toFixed(2)} km (${pct}%)`;
+  }
+}
 function showCellBar(i) {
   const bar = $("cellBar");
   if (!bar) return;
@@ -3484,6 +4684,25 @@ function showCellBar(i) {
   const cellG = $("cellBarCell"), bandG = $("cellBarBand");
   if (cellG) cellG.style.display = "inline-flex";
   if (bandG) bandG.style.display = "none";
+  const ctx = $("figure") && $("figure").__dragCtx;
+  if (ctx && ctx.B) syncCellBarVals(i, ctx.B, ctx.res ? ctx.res.total_km : 0);
+}
+function setBoundDirect(j, targetKm) {
+  const svg = $("figure"), ctx = svg && svg.__dragCtx;
+  if (!ctx || !S.result || j <= 0 || j >= ctx.B.length - 1) return;
+  const c = ctx.c;
+  if (!Array.isArray(c.boundsOverride)) c.boundsOverride = ctx.B.slice();
+  const lo = Math.max(ctx.chs[j - 1] + ctx.deltaJ(j), ctx.B[j - 1] + ctx.epsB);
+  const hi = Math.min(ctx.chs[j] - ctx.deltaJ(j), ctx.B[j + 1] - ctx.epsB);
+  const v = Math.min(Math.max(+targetKm || 0, lo), hi);
+  if (Math.abs(v - (c.boundsOverride[j] ?? ctx.B[j])) < 1e-6) {
+    if (S.cfg.cellSel != null) syncCellBarVals(S.cfg.cellSel, ctx.B, S.result.total_km);
+    return;
+  }
+  const snap = snapshotState();
+  c.boundsOverride[j] = v;
+  renderFigure(S.result);
+  pushUndo(snap);
 }
 function hideCellBar() {
   const bar = $("cellBar");
@@ -3506,29 +4725,55 @@ function moveBound(j, dKm) {
   pushUndo(snap);
 }
 
-/* ---------------- 断面工作台弹窗 ---------------- */
+/* ---------------- 第 2 步：断面工作台 ---------------- */
 function openFigModal() {
   const m = $("figModal");
   if (!m) return;
-  reviewExit();   // 进入工作台即退出地图断面核对（返回地图时保持干净）
+  reviewExit();   // 进入工作台即退出地图核对（返回地图时保持干净）
   m.classList.add("open");
+  setWorkspace("studio");
   const t = $("figTitle");
-  if (t && S.result) t.textContent = `${S.result.total_km.toFixed(2)} km · ${S.result.points.length} 点 · VE ×${S.result.ve}`;
+  if (t && S.result) {
+    const src = S.useCustom ? `断面「${currentProfile().name}」`
+      : `断面 · ${((S.imports.find(x => x.id === S.genLineId) || {}).name || "导入线点").replace(/（线）$/, "")}`;
+    t.textContent = `${src} · ${S.result.total_km.toFixed(2)} km · ${S.result.points.length} 点 · VE ×${S.result.ve}`;
+  }
   renderFigure(S.result);
 }
-const __png2 = $("btnPng2");
-if (__png2) __png2.onclick = () => exportPng();
-const __csv2 = $("btnCsv2");
-if (__csv2) __csv2.onclick = () => exportCsv();
-// 返回地图即进入断面核对（缩放到断面、断面点带编号）；从地图工具栏也可随时进入/退出
-const __btnReview = $("btnReview");
-if (__btnReview) __btnReview.onclick = () => reviewEnter(REVIEW.last);
-const __btnReviewMap = $("btnReviewMap");
-if (__btnReviewMap) __btnReviewMap.onclick = () => { if (REVIEW.on) reviewExit(); else reviewEnter(REVIEW.last); };
+function closeFigModal() {
+  const m = $("figModal");
+  if (!m || !m.classList.contains("open")) return;
+  m.classList.remove("open");
+  if (REVIEW.on) reviewExit(); else setWorkspace("map");
+  if (ML && ML.map) setTimeout(() => ML.map.resize(), 0);
+}
+/* 顶栏「导出 ▾」：断面图与数据只有一个出口，按“图 / 数据”分组 */
+function exportMenuItems() {
+  const hasRes = !!S.result;
+  const readyProfs = (S.profiles || []).filter(p => p.drawLine && p.drawLine.length >= 2 && p.drawPts && p.drawPts.length >= 1);
+  return [
+    { title: "断面图" },
+    { icon: "image", label: "PNG 图片…", sub: "1× ~ 4×", disabled: !hasRes, onClick: exportPng },
+    { icon: "section", label: "SVG 矢量图…", disabled: !hasRes, onClick: exportSvg },
+    { icon: "layers", label: "批量导出全部断面…", sub: `${readyProfs.length} 条可用`, disabled: !(readyProfs.length && S.soil.meta && S.dem.meta), onClick: batchExportProfiles },
+    { title: "数据" },
+    { icon: "table", label: "分段统计 CSV…", sub: "每段土种与高程", disabled: !hasRes, onClick: exportCsv },
+    { icon: "table", label: "土种编码表 CSV…", onClick: exportCodesCsv },
+    { icon: "route", label: "断面线 / 断面点…", sub: "GeoJSON / Shapefile", onClick: () => exportProfileLinePts(currentProfile()) },
+  ];
+}
+$("btnBackToMap").onclick = () => goStep("map");
+$("btnReview").onclick = () => goStep("review");
+$("btnExportMenu").onclick = e => { e.stopPropagation(); openMenu($("btnExportMenu"), exportMenuItems()); };
+if ($("btnFigAddPt")) $("btnFigAddPt").onclick = () => {
+  if (!S.result) return log("请先生成断面图", "err");
+  setFigAddMode(!FIG_ADD.on);
+  if (FIG_ADD.on) log("图上加点已开启：单击地形线即可插入新点（Esc 取消）");
+};
 
 /* ---------------- 断面核对：回到地图查看并修改断面点 ---------------- */
 /* 断面结果点自带 WGS84 坐标（S.result.points[i].xy），表格行与地图点按「点编号」对应。
-   进入后：断面点带编号标注（DOM 标记不拦截鼠标，下层剖面点仍可点选/拖拽；密集时缩为圆点，
+   进入后：断面点带编号标注（DOM 标记不拦截鼠标，下层断面点仍可点选/拖拽；密集时缩为圆点，
    放大后再显示编号）、当前断面线高亮、浮动条可切换点 / 开关土壤图与 DEM（露出影像地名）/
    返回断面图；单击断面点弹出信息卡——可改地名/土种/地貌等（走 applyRowEdit，图与表即时同步），
    并显示该位置实际的土壤图斑，可一键采用。记住上次核对到的点，再次回到地图时接着核对 */
@@ -3582,7 +4827,7 @@ function reviewUpdateMarkers() {
     let mk = REVIEW.markers[key];
     if (!mk) {
       const el = document.createElement("div");
-      el.className = "sec-pt-w";                 // 不拦截鼠标：下层剖面点仍可点选/拖拽
+      el.className = "sec-pt-w";                 // 不拦截鼠标：下层断面点仍可点选/拖拽
       el.innerHTML = `<div class="sec-pt">${esc(key)}</div>`;
       mk = REVIEW.markers[key] = new maplibregl.Marker({ element: el }).setLngLat(p.xy).addTo(map);
     }
@@ -3600,7 +4845,7 @@ function reviewUpdateMarkers() {
     else REVIEW.markers[k].getElement().classList.toggle("compact", gap < 22);
   }
   map.getSource("sec-pts").setData({ type: "FeatureCollection", features: feats });
-  // 当前断面线：自绘模式取剖面线；导入模式取所选线套的第 lineIndex 条
+  // 当前断面线：自绘模式取断面线；导入模式取所选线套的第 lineIndex 条
   let line = S.useCustom ? currentProfile().drawLine : null;
   if (!S.useCustom) {   // 以当前线序号为准（侧栏换线后即时生效，无需重新点「生成断面」）
     const li = S.imports.find(x => x.id === S.genLineId);
@@ -3615,34 +4860,30 @@ function reviewFit() {
   ML.map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]],
     { padding: { top: 80, bottom: 50, left: 60, right: 60 }, maxZoom: 15, duration: 800 });
 }
-/* 地图工具栏「断面核对」入口：有断面才显示，核对中呈按下态 */
+/* 断面有无变化后刷新步骤条（第 2、3 步可否进入）与地图工具条 */
 function reviewSyncToolbar() {
-  const tb = $("btnReviewMap");
-  if (!tb) return;
-  tb.style.display = S.result && reviewOrder().length ? "" : "none";
-  tb.classList.toggle("primary", REVIEW.on);
+  setWorkspace($("app").dataset.ws || "map");
 }
 function renderReviewBar() {
   const bar = $("reviewBar");
   if (!bar || !REVIEW.on) return;
   const order = reviewOrder(), n = order.length;
   const idx = order.indexOf(REVIEW.no);
-  const src = S.useCustom ? `剖面「${currentProfile().name}」`
+  const src = S.useCustom ? `断面「${currentProfile().name}」`
     : ((S.imports.find(x => x.id === S.genLineId) || {}).name || "导入线点").replace(/（线）$/, "");
   const nav = n > 1 ? "" : "disabled";
   // 土壤图 / DEM 开关：与图层面板同一状态；关掉后露出影像底图，便于对照村名、道路修改地名
   const tg = (id, label) => {
     const it = S.layerList.find(x => x.id === id);
-    return it ? `<button class="btn tiny rv-tg${it.visible ? " on" : ""}" data-tg="${id}" title="显示 / 隐藏${label}（与图层面板同步；关掉可查看影像地名）">${label}</button>` : "";
+    return it ? `<button type="button" class="rv-tg${it.visible ? " on" : ""}" data-tg="${id}" title="显示 / 隐藏${label}（与图层面板同步；关掉可查看影像地名）">${label}</button>` : "";
   };
-  bar.innerHTML = `<b>📐 断面核对</b><span class="rv-src" title="${esc(src)}">${esc(src)}</span><i class="rv-sep"></i>`
-    + tg("ly-soil", "土壤图") + tg("ly-dem", "DEM") + `<i class="rv-sep"></i>`
-    + `<button class="btn tiny" id="rvPrev" title="上一个点（图面左侧为起点）" ${nav}>◀</button>`
-    + `<span class="rv-pos">${REVIEW.no == null ? `共 ${n} 点` : `点 ${esc(REVIEW.no)} · ${idx + 1}/${n}`}</span>`
-    + `<button class="btn tiny" id="rvNext" title="下一个点" ${nav}>▶</button><i class="rv-sep"></i>`
-    + `<button class="btn tiny" id="rvFit" title="缩放到整个断面">全断面</button>`
-    + `<button class="btn tiny primary" id="rvBack" title="回到断面工作台，选中点所在行高亮">📐 返回断面图</button>`
-    + `<button class="btn tiny danger" id="rvExit" title="退出断面核对">✕</button>`;
+  bar.innerHTML = `<button type="button" class="btn sm" id="rvBack" title="回到断面工作台（选中点所在行高亮）">${ic("section", "sm")}断面图</button><i class="rv-sep"></i>`
+    + `<span class="rv-src" title="${esc(src)}">${esc(src)}</span>`
+    + `<button type="button" class="btn icon sm ghost" id="rvPrev" title="上一个点（图面左侧为起点）" ${nav}>${ic("chevl", "sm")}</button>`
+    + `<span class="rv-pos">${REVIEW.no == null ? `共 ${n} 点` : `第 ${idx + 1} / ${n} 点`}</span>`
+    + `<button type="button" class="btn icon sm ghost" id="rvNext" title="下一个点" ${nav}>${ic("chevr", "sm")}</button><i class="rv-sep"></i>`
+    + `<span class="rv-lbl">底图</span>` + tg("ly-soil", "土壤图") + tg("ly-dem", "DEM") + tg("ly-base", "影像") + `<i class="rv-sep"></i>`
+    + `<button type="button" class="btn sm ghost" id="rvFit" title="缩放到整个断面">全断面</button>`;
   const step = d => {
     const cur = idx < 0 ? (d > 0 ? -1 : 0) : idx;   // 未选中时：下一个从首点起，上一个从末点起
     reviewSelect(order[(cur + d + n) % n], true);
@@ -3651,7 +4892,6 @@ function renderReviewBar() {
   bar.querySelector("#rvNext").onclick = () => step(1);
   bar.querySelector("#rvFit").onclick = reviewFit;
   bar.querySelector("#rvBack").onclick = reviewBackToFigure;
-  bar.querySelector("#rvExit").onclick = reviewExit;
   bar.querySelectorAll("button[data-tg]").forEach(b => b.onclick = () => {
     const it = S.layerList.find(x => x.id === b.dataset.tg);
     if (it) setLayerVisible(it.id, !it.visible);
@@ -3669,10 +4909,10 @@ function reviewTzList() {
   dl.innerHTML = codes.map(r => `<option value="${esc(r.tz)}"></option>`).join("");
 }
 function reviewCloseCard() {
-  const pop = REVIEW.popup;
   REVIEW.popup = null; REVIEW.card = null; REVIEW.inp = {}; REVIEW.seq++;   // seq++：作废未返回的图斑查询
   clearTimeout(REVIEW.okT);
-  if (pop) pop.remove();
+  const host = $("reviewCard");
+  if (host) { host.style.display = "none"; host.innerHTML = ""; }
 }
 /* 信息卡里的一次编辑已落地：给出「已同步」反馈（工作台在后台，用户看不到图面变化） */
 function reviewEdited() {
@@ -3684,16 +4924,23 @@ function reviewEdited() {
 }
 function reviewCard(p) {
   reviewCloseCard();
+  const host = $("reviewCard");
+  if (!host) return;
   const no = String(p.no), row = rowByNo(no) || {};
   reviewTzList();
   const el = document.createElement("div");
   el.className = "sp-card";
-  el.innerHTML = `<div class="sp-head">点 ${esc(no)}<span class="sp-sub"></span></div>`
+  const nm = row.name || p.name || "";
+  const ch = row.ch != null ? +row.ch : +p.ch_km;
+  const elev = row.elev != null ? +row.elev : +p.elev;
+  el.innerHTML = `<div class="sp-hd"><div class="sp-hd-t"><div class="sp-head">断面点 ${esc(no)}${nm ? " · " + esc(nm) : ""}</div><span class="sp-sub">里程 ${ch.toFixed(2)} km · 高程 ${elev.toFixed(1)} m</span></div>`
+    + `<button type="button" class="btn icon sm ghost" id="spClose" title="关闭信息卡">${ic("x", "sm")}</button></div>`
     + `<div class="sp-loc"><span class="sp-dim">正在查询该位置图斑…</span></div>`
     + `<div class="sp-grid">` + SP_COLS.map(([k, t, num, wide]) =>
       `<label class="sp-f${wide ? " wide" : ""}"><span>${t}</span><input type="${num ? "number" : "text"}"${num ? ' step="0.01"' : ""} data-k="${k}"${k === "tz" ? ' list="spTzList" autocomplete="off"' : ""}/></label>`).join("") + `</div>`
-    + `<div class="sp-foot"><span class="sp-foot-l"><span class="sp-ok">✓ 已同步到断面图和表格</span><span class="sp-dim sp-coord"></span></span>`
-    + `<button class="btn tiny" id="spRow" title="回到断面工作台并高亮该行">在表格中查看</button></div>`;
+    + `<div class="sp-foot"><span class="sp-foot-l"><span class="sp-ok">${ic("check", "sm")}已同步到断面图和表格</span><span class="sp-coord">${p.xy[0].toFixed(5)}, ${p.xy[1].toFixed(5)}</span></span>`
+    + `<span class="sp-foot-r"><button type="button" class="btn sm ghost" id="spLocate" title="地图居中定位到此点">${ic("locate", "sm")}定位</button>`
+    + `<button type="button" class="btn sm soft" id="spRow" title="回到断面工作台并高亮该行">在表格中查看</button></span></div>`;
   REVIEW.inp = {};
   el.querySelectorAll("input[data-k]").forEach(inp => {
     const k = inp.dataset.k;
@@ -3710,13 +4957,17 @@ function reviewCard(p) {
       queueRowEdit(r, k, v, inp, reviewEdited);   // 与表格单元格同一条落地链路：图与表即时同步、可撤销
     };
   });
+  el.querySelector("#spClose").onclick = () => reviewSelect(null, false);
+  el.querySelector("#spLocate").onclick = () => {
+    const cur = pointByNo(no);
+    if (cur) ML.map.flyTo({ center: cur.xy, zoom: Math.max(ML.map.getZoom(), 15), speed: 1.3 });
+  };
   el.querySelector("#spRow").onclick = reviewBackToFigure;
+  host.innerHTML = "";
+  host.appendChild(el);
+  host.style.display = "block";
   REVIEW.card = el;
-  const pop = new maplibregl.Popup({ closeButton: true, closeOnClick: false, maxWidth: "380px", offset: 16, className: "sp-pop" })
-    .setLngLat(p.xy).setDOMContent(el).addTo(ML.map);
-  REVIEW.popup = pop;
   REVIEW.syncXY = p.xy.slice();
-  pop.on("close", () => { if (REVIEW.popup === pop) reviewSelect(null, false); });
 }
 /* 该位置实际的土壤图斑（精确命中，无就近兜底）与 DEM 高程：供对照/采用 */
 async function reviewQueryLoc(p) {
@@ -3729,14 +4980,14 @@ async function reviewQueryLoc(p) {
     if (my !== REVIEW.seq || !box.isConnected) return;   // 已切到别的点/卡片已关
     const path = [q.tl, q.yl, q.ts].filter(Boolean).join(" / ");
     box.innerHTML = (q.found && q.tz
-        ? `<span class="sp-soil"><b>📍 ${esc(q.tz)}</b>${path ? `<i>${esc(path)}</i>` : ""}</span>`
-        : `<span class="sp-dim">📍 未落在图斑内（缝隙）· 断面取就近图斑</span>`)
+        ? `<span class="sp-soil"><b>${esc(q.tz)}</b>${path ? `<i>${esc(path)}</i>` : ""}</span>`
+        : `<span class="sp-dim">未落在图斑内（缝隙）· 断面取就近图斑</span>`)
       + (q.elev != null ? `<span class="sp-dim">DEM ${(+q.elev).toFixed(1)} m</span>` : "")
-      + (q.found && q.tz ? `<button class="btn tiny" id="spAdopt" title="把该位置的土种/土属/亚类/土类与海拔填入此点">↺ 采用</button>` : "");
+      + (q.found && q.tz ? `<button type="button" class="btn tiny" id="spAdopt" title="把该位置的土种/土属/亚类/土类与海拔填入此点">${ic("reset", "sm")}采用</button>` : "");
     const ad = box.querySelector("#spAdopt");
     if (ad) ad.onclick = () => reviewAdopt(q);
   } catch (e) {
-    if (my === REVIEW.seq && box.isConnected) box.innerHTML = `<span class="sp-dim">📍 图斑查询失败</span>`;
+    if (my === REVIEW.seq && box.isConnected) box.innerHTML = `<span class="sp-dim">图斑查询失败</span>`;
   }
 }
 function reviewAdopt(q) {
@@ -3762,8 +5013,7 @@ function reviewSyncCard() {
   if (REVIEW.no == null) return;
   const p = pointByNo(REVIEW.no);
   if (!p) { reviewSelect(null, false); return; }            // 该点已被删除
-  if (!REVIEW.popup || !REVIEW.card) return;
-  REVIEW.popup.setLngLat(p.xy);
+  if (!REVIEW.card) return;
   const row = rowByNo(p.no) || {};
   const val = k => row[k] != null ? row[k] : (k === "ch" ? p.ch_km : k === "elev" ? p.elev : p[k]);
   for (const [k, inp] of Object.entries(REVIEW.inp)) {
@@ -3774,7 +5024,9 @@ function reviewSyncCard() {
     inp.value = s;
     inp.__applied = s;
   }
-  REVIEW.card.querySelector(".sp-sub").textContent = `${row.name || p.name || ""} · ${(+val("ch")).toFixed(2)} km · ${(+val("elev")).toFixed(1)} m`;
+  const nm = row.name || p.name || "";
+  REVIEW.card.querySelector(".sp-head").textContent = `断面点 ${p.no}${nm ? " · " + nm : ""}`;
+  REVIEW.card.querySelector(".sp-sub").textContent = `里程 ${(+val("ch")).toFixed(2)} km · 高程 ${(+val("elev")).toFixed(1)} m`;
   REVIEW.card.querySelector(".sp-coord").textContent = `${p.xy[0].toFixed(5)}, ${p.xy[1].toFixed(5)}`;
   if (!REVIEW.locXY || REVIEW.locXY[0] !== p.xy[0] || REVIEW.locXY[1] !== p.xy[1]) reviewQueryLoc(p);
   const moved = REVIEW.syncXY && (REVIEW.syncXY[0] !== p.xy[0] || REVIEW.syncXY[1] !== p.xy[1]);
@@ -3803,6 +5055,7 @@ function reviewEnter(no) {
   $("figModal").classList.remove("open");
   if (S.map.mode !== "view") { const v = document.querySelector('input[name=mapmode][value=view]'); if (v) v.click(); }
   REVIEW.on = true;
+  setWorkspace("review");
   reviewEnsureLayers();
   SEC_LAYERS.forEach(id => ML.map.setLayoutProperty(id, "visibility", "visible"));
   $("reviewBar").style.display = "flex";
@@ -3830,6 +5083,8 @@ function reviewExit() {
   if (bar) bar.style.display = "none";
   const hs = $("mapStatus");
   if (hs) hs.classList.remove("under");
+  // 侧栏重新出现会改变地图宽度：下一帧再量尺寸
+  if ($("app").dataset.ws === "review") { setWorkspace("map"); if (ML && ML.map) setTimeout(() => ML.map.resize(), 0); }
   reviewSyncToolbar();
 }
 function reviewBackToFigure() {
@@ -3885,6 +5140,7 @@ function initMapLibre() {
   map.addControl(new maplibregl.ScaleControl({ maxWidth: 110, unit: "metric" }), "bottom-left");
   map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), "top-left");
   map.on("load", () => {
+    ensureDrawPreviewLayers(map);
     bindMapEvents();
     if (S.map.ov) applyMapData();
   });
@@ -4006,7 +5262,7 @@ async function refreshMap() {
     S.map.customLine = (ovv && ovv.custom_line) || null;
     S.map.customPts = (ovv && ovv.custom_points) || null;
     if (!S.map.ptsLoaded && S.map.customPts && S.map.customPts.length) {
-      // 无本地剖面数据时导入已存自绘点为编辑态
+      // 无本地断面数据时导入已存自绘点为编辑态
       const pr = currentProfile();
       if (!pr.drawPts.length && !pr.drawLine.length) {
         S.map.pts = S.map.customPts.map(p => [p[0], p[1], p[2] || ""]);
@@ -4084,7 +5340,7 @@ function applyMapData() {
       map.addSource("meas-pts", { type: "geojson", data: emptyFC() });
       map.addLayer({ id: "meas-pts", type: "circle", source: "meas-pts", paint: { "circle-radius": 4, "circle-color": "#fff", "circle-stroke-color": "#e67e22", "circle-stroke-width": 2 } });
     }
-    // 动态图层（自绘剖面/导入套）：源 id 与层 id 同名（pl-{pid}/pp-{pid}/il-{id}/ip-{id}）
+    // 动态图层（自绘断面/导入套）：源 id 与层 id 同名（pl-{pid}/pp-{pid}/il-{id}/ip-{id}）
     initLayerList();
     for (const it of S.layerList) {
       if (it.kind === "prof" || it.kind === "imp") ensureDynamicSource(it);
@@ -4101,11 +5357,74 @@ function applyMapData() {
   }
   updateDrawSources();
   bindProfilePtEvents();
+  ensureDrawPreviewLayers(map);
   applyLayerOrder();   // 列表顶 = 地图顶层（QGIS 惯例）
+  for (const lid of ["draw-prev", "draw-verts", "draw-vert0", "draw-snap"]) {
+    if (map.getLayer(lid)) map.moveLayer(lid);
+  }
+}
+/* 地图实时绘制反馈层：画线首点与顶点标记（draw-verts/draw-vert0）、橡皮筋虚线（draw-prev）、布点吸附预览点（draw-snap） */
+function ensureDrawPreviewLayers(map) {
+  if (!map || !map.getStyle || !map.getStyle()) return;
+  if (!map.getSource("draw-prev")) {
+    map.addSource("draw-prev", { type: "geojson", data: emptyFC() });
+    map.addLayer({ id: "draw-prev", type: "line", source: "draw-prev", paint: { "line-color": "#d97706", "line-width": 2, "line-dasharray": [3, 2], "line-opacity": 0.9 } });
+  }
+  if (!map.getSource("draw-verts")) {
+    map.addSource("draw-verts", { type: "geojson", data: emptyFC() });
+    map.addLayer({ id: "draw-verts", type: "circle", source: "draw-verts", paint: { "circle-radius": 5, "circle-color": "#ffffff", "circle-stroke-color": "#d97706", "circle-stroke-width": 2.2 } });
+  }
+  if (!map.getSource("draw-vert0")) {
+    map.addSource("draw-vert0", { type: "geojson", data: emptyFC() });
+    map.addLayer({ id: "draw-vert0", type: "circle", source: "draw-vert0", paint: { "circle-radius": 9.5, "circle-color": "rgba(217,119,6,0.18)", "circle-stroke-color": "#d97706", "circle-stroke-width": 1.6 } });
+  }
+  if (!map.getSource("draw-snap")) {
+    map.addSource("draw-snap", { type: "geojson", data: emptyFC() });
+    map.addLayer({ id: "draw-snap", type: "circle", source: "draw-snap", paint: { "circle-radius": 6.5, "circle-color": "#ea580c", "circle-opacity": 0.88, "circle-stroke-color": "#ffffff", "circle-stroke-width": 2 } });
+  }
+}
+function kmAlongLine(line, pt) {
+  if (!line || line.length < 2 || !pt) return 0;
+  let bestD = Infinity, bestCh = 0, acc = 0;
+  for (let i = 0; i < line.length - 1; i++) {
+    const [ax, ay] = line[i], [bx, by] = line[i + 1], dx = bx - ax, dy = by - ay;
+    const len2 = dx * dx + dy * dy || 1e-12;
+    const t = Math.max(0, Math.min(1, ((pt[0] - ax) * dx + (pt[1] - ay) * dy) / len2));
+    const px = ax + t * dx, py = ay + t * dy;
+    const d = (pt[0] - px) ** 2 + (pt[1] - py) ** 2;
+    const segM = havM(line[i], line[i + 1]);
+    if (d < bestD) { bestD = d; bestCh = acc + segM * t; }
+    acc += segM;
+  }
+  return bestCh / 1000;
+}
+function updateDrawPreview(hoverLngLat) {
+  const map = ML && ML.map;
+  if (!map || !map.getSource) return;
+  ensureDrawPreviewLayers(map);
+  const set = (id, d) => { const s = map.getSource(id); if (s) s.setData(d); };
+  if (S.map.mode === "line") {
+    const pts = S.map.draw || [];
+    set("draw-verts", ptFC(pts));
+    set("draw-vert0", pts.length ? ptFC([pts[0]]) : emptyFC());
+    set("draw-prev", (S.map.drawing && pts.length && hoverLngLat) ? lineFC([[pts[pts.length - 1], hoverLngLat]]) : emptyFC());
+    set("draw-snap", emptyFC());
+  } else if (S.map.mode === "point") {
+    set("draw-verts", emptyFC()); set("draw-vert0", emptyFC()); set("draw-prev", emptyFC());
+    const line = currentProfile().drawLine;
+    const sn = (hoverLngLat && line && line.length >= 2) ? snapToLine(hoverLngLat[0], hoverLngLat[1], line) : null;
+    set("draw-snap", sn ? ptFC([sn]) : emptyFC());
+    if (sn) {
+      const km = kmAlongLine(line, sn);
+      $("mapStatus").textContent = `布点预览：距起点 ${km.toFixed(2)} km · 单击落点（已吸附沿线）`;
+    }
+  } else {
+    set("draw-verts", emptyFC()); set("draw-vert0", emptyFC()); set("draw-prev", emptyFC()); set("draw-snap", emptyFC());
+  }
 }
 /* 由里程在断面线上定位坐标（线性链里程累加），异步提取高程/土类填充表格行 */
 async function autoFillRowFromChainage(rowIdx, km) {
-  // 当前断面线：自绘模式取剖面线；导入模式取所选线套的第 lineIndex 条
+  // 当前断面线：自绘模式取断面线；导入模式取所选线套的第 lineIndex 条
   const imp = S.useCustom ? null : S.imports.find(x => x.id === S.genLineId);
   const line = S.useCustom ? currentProfile().drawLine : ((imp && imp.lines && imp.lines[S.cfg.lineIndex || 0]) || null);
   if (!line || line.length < 2) return;
@@ -4118,15 +5437,15 @@ async function autoFillRowFromChainage(rowIdx, km) {
   }
   // 表格里程即图面水平距离（左端为 0）：断面翻转时图面左端是线的终点，须换算回沿线的里程
   const [lng, lat] = pointAtKm(line, S.result && S.result.flip ? lineLenKm(line) - km : km);
-  // 坐标同步：把该行对应的剖面点移动到线上里程处（自绘模式里程由坐标投影决定，
+  // 坐标同步：把该行对应的断面点移动到线上里程处（自绘模式里程由坐标投影决定，
   // 只改表格 ch 不动坐标会导致点始终停在原位——新增点默认 0km 处的根因）
   if (S.useCustom) {
     const pr = currentProfile();
     const row = S.table[rowIdx];
     if (pr && row) {
-      const num = String(row.no).replace(/^点/, "");
+      const num = String(row.no).replace(/^(地点|点)/, "");
       const idx = pr.drawPts.findIndex(p => {
-        const pn = String(p[2] || "").replace(/^点/, "");
+        const pn = String(p[2] || "").replace(/^(地点|点)/, "");
         return pn === num || (row.name && p[2] === row.name);
       });
       if (idx >= 0) {
@@ -4172,7 +5491,7 @@ function pointAtKm(line, km) {
   }
   return line[line.length - 1].slice();
 }
-/* 沿折线累计里程裁取 [chA, chB] 米区间子线（端点线性插值）——删端点后缩短剖面线用 */
+/* 沿折线累计里程裁取 [chA, chB] 米区间子线（端点线性插值）——删端点后缩短断面线用 */
 function trimLineToCh(line, chA, chB) {
   const out = [];
   let acc = 0;
@@ -4221,9 +5540,9 @@ function updateMeasureBar() {
   const total = measureTotal();
   const txt = total >= 1000 ? (total / 1000).toFixed(2) + " km" : total.toFixed(0) + " m";
   bar.style.display = "";
-  bar.innerHTML = `<b>📏 ${txt}</b><span class="mb-sub">${n} 点${S.measure.done ? " · 已完成" : " · 双击结束"}</span>` +
-    (S.measure.done ? "" : `<button class="btn tiny" id="mbDone">完成</button>`) +
-    `<button class="btn tiny danger" id="mbClear">✕</button>`;
+  bar.innerHTML = `<b>${ic("ruler", "sm")} ${txt}</b><span class="mb-sub">${n} 点${S.measure.done ? " · 已完成" : " · 双击结束"}</span>` +
+    (S.measure.done ? "" : `<button type="button" class="btn tiny" id="mbDone">完成</button>`) +
+    `<button type="button" class="btn icon tiny ghost danger" id="mbClear" title="清除测距">${ic("x", "sm")}</button>`;
   const d = $("mbDone"); if (d) d.onclick = () => { S.measure.done = true; updateMeasureLayers(); updateMeasureBar(); };
   const c = $("mbClear"); if (c) c.onclick = () => {
     S.measure.pts = []; S.measure.done = false;
@@ -4273,12 +5592,66 @@ function placePointsAlongLine(intervalKm) {
     pts.push([seg.a[0] + (seg.b[0] - seg.a[0]) * t, seg.a[1] + (seg.b[1] - seg.a[1]) * t]);
     acc += step;
   }
-  currentProfile().drawPts = pts.map((p, i) => [p[0], p[1], "点" + (i + 1)]);
+  currentProfile().drawPts = pts.map((p, i) => [p[0], p[1], "地点" + (i + 1)]);
   syncProfileToMap();
   updateDrawSources();
   updateProfileStat();
   refreshCustomSync();   // 已生成断面后自动重算，表格与图同步新增点
   log(`已沿断面线等距生成 ${pts.length} 个点（间隔 ${intervalKm} km）`);
+  return pts;
+}
+/* 按沿线真实土壤图斑变化智能布点：扫描 soil_strip，过滤细碎噪音段后在各代表性土种带中点布点 */
+async function smartPlacePoints(recomputeNow = true) {
+  const pr = currentProfile(), line = pr ? pr.drawLine : [];
+  if (!line || line.length < 2) return log("请先绘制断面线", "err");
+  if (!S.soil.meta || !S.dem.meta) return log("请先装载土壤图与 DEM", "err");
+  let strip = null, flipped = false, totalKm = lineLenKm(line);
+  try {
+    await invoke("set_custom_line", { pts: line, epsg: 4326 });
+    await invoke("set_custom_points", { pts: [line[0], line[line.length - 1]], names: ["起", "止"], epsg: 4326 });
+    const tmp = await invoke("compute_section", { req: Object.assign(buildReq(), { use_custom: true, points_override: [] }) });
+    strip = tmp.soil_strip || [];
+    flipped = !!tmp.flip;
+    totalKm = tmp.total_km || totalKm;
+  } catch (e) { return log("智能布点扫描失败: " + e, "err"); }
+  if (!strip.length) return log("沿线未命中土壤图斑，无法智能布点", "err");
+  // 过滤过窄碎斑（< max(3% 线长, 0.15 km)），合并相邻相同土种；若仍超过 16 段则逐次吸收最窄段
+  const minW = Math.max(totalKm * 0.03, 0.15);
+  let runs = strip.filter(r => (r.tz || r.tl) && (r.b_km - r.a_km) >= minW * 0.6).map(r => ({ a: r.a_km, b: r.b_km, tz: r.tz || r.tl }));
+  if (!runs.length) runs = strip.map(r => ({ a: r.a_km, b: r.b_km, tz: r.tz || r.tl }));
+  const mergeAdj = arr => {
+    const out = [];
+    arr.forEach(r => { if (out.length && out[out.length - 1].tz === r.tz) out[out.length - 1].b = r.b; else out.push({ ...r }); });
+    return out;
+  };
+  runs = mergeAdj(runs);
+  while (runs.length > 16) {
+    let mi = 0, mw = Infinity;
+    runs.forEach((r, i) => { const w = r.b - r.a; if (w < mw) { mw = w; mi = i; } });
+    if (mi > 0) runs[mi - 1].b = runs[mi].b; else if (runs.length > 1) runs[1].a = runs[0].a;
+    runs.splice(mi, 1);
+    runs = mergeAdj(runs);
+  }
+  const snap = snapshotState();
+  const lenLine = lineLenKm(line);
+  const pts = runs.map((r, i) => {
+    const mid = (r.a + r.b) / 2;
+    const lineKm = flipped ? Math.max(0, Math.min(lenLine, lenLine - mid)) : Math.max(0, Math.min(lenLine, mid));
+    const xy = pointAtKm(line, lineKm);
+    return [xy[0], xy[1], "地点" + (i + 1)];
+  });
+  pr.drawPts = pts;
+  S.cfg.sourceMode = "draw";
+  S.useCustom = true;
+  S.cfg.boundsOverride = null;
+  S.table = [];
+  syncProfileToMap();
+  updateDrawSources();
+  updateProfileStat();
+  pushUndo(snap);
+  try { await commitCustomPoints(); } catch (e) { log("点提交失败: " + e, "err"); }
+  if (recomputeNow || S.result) await compute(true);
+  log(`已按沿线真实土种变化智能布设 ${pts.length} 个断面点（从 ${strip.length} 个原始图斑段提炼）`);
   return pts;
 }
 
@@ -4314,7 +5687,7 @@ function updateDrawSources() {
   if (!ml || !ml.map.getSource) return;
   const map = ml.map;
   const setD = (id, d) => { const src = map.getSource(id); if (src) src.setData(d); };
-  // 每个自绘剖面独立源（pl-{id} 线 / pp-{id} 点），多套并存互不覆盖
+  // 每个自绘断面独立源（pl-{id} 线 / pp-{id} 点），多套并存互不覆盖
   for (const pr of S.profiles) {
     setD("pl-" + pr.id, lineFC([pr.drawLine]));
     setD("pp-" + pr.id, ptFC(pr.drawPts.map(p => [p[0], p[1], p[2] || ""])));
@@ -4325,7 +5698,7 @@ function updateDrawSources() {
     else setD("ip-" + im.id, ptFC(im.points || []));
   }
 }
-/* 剖面点编辑交互（选择/拖拽/删除）：绑定所有 pp-* 层，仅当前剖面可编辑 */
+/* 断面点编辑交互（选择/拖拽/删除）：绑定所有 pp-* 层，仅当前断面可编辑 */
 function bindProfilePtEvents() {
   const ml = ML;
   if (!ml || !ml.map) return;
@@ -4400,24 +5773,25 @@ function bindMapEvents() {
   const canvas = map.getCanvas();
   map.on("click", e => {
     if (!ml.__clickLogged) { ml.__clickLogged = true; log(`地图点击（模式：${S.map.mode}）`); }
-    const impTip = S.cfg.sourceMode === "import" ? " ｜ ⚠ 导入模式：绘制不用于生成，点顶栏「生成断面」选择数据源" : "";
+    const impTip = S.cfg.sourceMode === "import" ? " ｜ 当前用导入的线、点生成；要用这条线请在「生成断面图」对话框里选它" : "";
     if (S.map.mode === "line") {
       S.map.draw.push([e.lngLat.lng, e.lngLat.lat]);
       S.map.drawing = true;
       S.map.drawHist.push(S.map.draw.slice(0, -1));
       syncMapToProfile();
-      ensureProfileLayerItem(currentProfile());   // 首次绘制时创建剖面图层项（顶部）
+      ensureProfileLayerItem(currentProfile());   // 首次绘制时创建断面图层项（顶部）
       $("mapStatus").textContent = `「${currentProfile().name}」断面线：${S.map.draw.length} 个顶点（双击结束 · Ctrl+Z 撤销）${impTip}`;
       updateDrawSources();
+      updateDrawPreview([e.lngLat.lng, e.lngLat.lat]);
     } else if (S.map.mode === "point") {
       // 布点吸附：点必须落在断面线上（取线最近点）
       const line = currentProfile().drawLine;
       const snapPt = snapToLine(e.lngLat.lng, e.lngLat.lat, line);
       if (!snapPt) {
-        $("mapStatus").textContent = `⚠ 请先完成断面线绘制，再沿线布点`;
+        $("mapStatus").textContent = `请先画好断面线，再沿线布点`;
         return;
       }
-      S.map.pts.push([snapPt[0], snapPt[1], "点" + (S.map.pts.length + 1)]);
+      S.map.pts.push([snapPt[0], snapPt[1], "地点" + (S.map.pts.length + 1)]);
       S.map.ptsHist.push(S.map.pts.slice(0, -1));
       syncMapToProfile();
       ensureProfileLayerItem(currentProfile());
@@ -4446,13 +5820,14 @@ function bindMapEvents() {
       S.map.drawing = false;
       const n = S.map.draw.length;
       const len = lineLenKm(S.map.draw) * 1000;   // 与断面里程同一口径（椭球距离）
-      $("mapStatus").textContent = n < 2 ? "顶点不足 2 个，请继续绘制" : `「${currentProfile().name}」断面线完成：${n} 顶点 · ${(len / 1000).toFixed(2)} km，可布点或点「✓ 完成」保存`;
+      $("mapStatus").textContent = n < 2 ? "顶点不足 2 个，请继续绘制" : `「${currentProfile().name}」断面线完成：${n} 顶点 · ${(len / 1000).toFixed(2)} km，可布点或点「完成」保存`;
       syncMapToProfile();
       updateDrawSources();
+      updateDrawPreview(null);
       updateProfileStat();
     }
   });
-  // 布点管理：view 模式点击剖面点选中 → Del 删除；拖拽移动（吸附沿线）。
+  // 布点管理：view 模式点击断面点选中 → Del 删除；拖拽移动（吸附沿线）。
   // 选中/按下由 bindProfilePtEvents 写入 window.__selPt / window.__dragPt（按 pp-{pid} 层）
   window.__selPt = -1;
   document.addEventListener("keydown", e => {
@@ -4488,6 +5863,14 @@ function bindMapEvents() {
         if (REVIEW.on && mk) mk.setLngLat(sn);
       }
     }
+    if (S.map.mode === "line" && S.map.drawing && S.map.draw.length) {
+      const cur = [e.lngLat.lng, e.lngLat.lat];
+      updateDrawPreview(cur);
+      const baseKm = lineLenKm(S.map.draw), segKm = havM(S.map.draw[S.map.draw.length - 1], cur) / 1000;
+      $("mapStatus").textContent = `「${currentProfile().name}」已绘 ${baseKm.toFixed(2)} km · 当前段 +${segKm.toFixed(2)} km（总 ${(baseKm + segKm).toFixed(2)} km · 双击结束）`;
+    } else if (S.map.mode === "point" && !window.__dragPt) {
+      updateDrawPreview([e.lngLat.lng, e.lngLat.lat]);
+    }
     if (S.map.mode === "measure" && S.measure.pts.length && !S.measure.done) {
       updateMeasureLayers([e.lngLat.lng, e.lngLat.lat]);   // 预览段实时跟随
       updateMeasureBar();
@@ -4503,9 +5886,8 @@ function bindMapEvents() {
     if (moved && idx >= 0 && S.map.pts[idx]) dragCommitPt(idx);
   });
   document.querySelectorAll('input[name=mapmode]').forEach(r => r.onchange = () => {
-    S.map.mode = document.querySelector('input[name=mapmode]:checked').value;
+    applyMapMode();
     if (S.map.mode !== "line") S.map.drawing = false;
-    canvas.style.cursor = S.map.mode === "view" || S.map.mode === "identify" ? "" : "crosshair";
     $("mapStatus").textContent = S.map.mode === "line"
       ? "单击加顶点，双击结束"
       : (S.map.mode === "point" ? "单击布点（建议沿线）"
@@ -4517,69 +5899,114 @@ function bindMapEvents() {
   $("btnMapFit").onclick = () => {
     if (S.map.ov) map.fitBounds([[S.map.ov.bounds[0], S.map.ov.bounds[1]], [S.map.ov.bounds[2], S.map.ov.bounds[3]]], { padding: 24 });
   };
-  $("btnMapClear").onclick = async () => {
-    // 先清当前剖面（否则 sync 会回写）
+  // 清空当前断面的绘制：不可撤销 → 确认框说清后果（入口在工具条「更多」里）
+  const clearDrawing = async () => {
     const pr = currentProfile();
+    if (!pr.drawLine.length && !pr.drawPts.length) return log(`断面「${pr.name}」没有可清空的绘制`);
+    if (!await uiConfirm({ title: `清空断面「${pr.name}」的绘制？`, body: `<p>断面线（${pr.drawLine.length} 顶点）和 ${pr.drawPts.length} 个断面点会一起清空，无法撤销；需要保留请先导出。</p>`, ok: "清空", danger: true })) return;
+    // 先清当前断面（否则 sync 会回写）
     pr.drawLine = []; pr.drawPts = [];
     S.map.draw = []; S.map.pts = []; S.map.drawing = false; S.map.ptsLoaded = false; S.map.drawHist = []; S.map.ptsHist = [];
     S.map.customLine = null; S.map.customPts = null;
     S.useCustom = false;
     const ub = $("useCustomBadge"); if (ub) ub.style.display = "none";
     try { await invoke("clear_custom"); } catch (e) {}
-    log(`已清空剖面「${pr.name}」的绘制`);
+    log(`已清空断面「${pr.name}」的绘制`);
     updateDrawSources();
+    buildSidebar();
   };
-  // 生成入口：先让用户选择本次生成的数据源（自绘剖面 / 导入线/点），更直观
+  // 工具条「更多」：不常用的危险操作收在这里（带确认）
+  $("btnToolbarMore").onclick = e => {
+    e.stopPropagation();
+    const pr = currentProfile();
+    openMenu($("btnToolbarMore"), [{ icon: "trash", label: "清空本断面绘制…", sub: `${pr.drawLine.length} 顶点 · ${pr.drawPts.length} 点`, disabled: !(pr.drawLine.length || pr.drawPts.length), danger: true, onClick: clearDrawing }]);
+  };
+  // 画线 / 布点时按 Enter = 「完成」
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Enter" || e.isComposing) return;
+    if (e.target && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(e.target.tagName)) return;
+    if ($("app").dataset.ws !== "map" || (S.map.mode !== "line" && S.map.mode !== "point")) return;
+    e.preventDefault(); finishDrawing();
+  });
+  // 生成入口：先让用户选择本次生成的数据源（自绘断面 / 导入线/点），更直观
   window.__generateSection = () => showSrcPicker();
 }
 
-/* 数据源选择弹层：点「生成断面」时弹出，明确本次用哪套线/点 */
+/* 第 1 步的主按钮：「生成断面图」对话框——两张选项卡（地图上画的断面线 / 导入的线、点文件），
+   没布点的断面可在这里按间距自动布点 */
 function showSrcPicker() {
-  if (!S.soil.meta || !S.dem.meta) return log("请先在「数据源」组装载土壤图与 DEM", "err");
+  if (!S.soil.meta || !S.dem.meta) return log("请先在「数据」卡片装载土壤图与 DEM", "err");
   const old = $("srcPick");
   if (old) old.remove();
-  const profs = S.profiles.filter(pr => pr.drawLine.length >= 2 && pr.drawPts.length >= 1);
   const lineImps = S.imports.filter(i => i.kind === "line");
   const ptsImps = S.imports.filter(i => i.kind === "pts");
+  const profs = S.profiles.filter(pr => pr.drawLine.length >= 2);
+  const pick = profs.find(pr => pr.id === S.activeProfile) || profs[0];
+  const canDraw = !!pick, canImp = !!(lineImps.length && ptsImps.length);
+  if (!canDraw && !lineImps.length && !ptsImps.length) return log("还没有可用的断面线：请在地图上画断面线，或在「导入的线、点文件」卡片导入", "err");
+  let mode = S.cfg.sourceMode === "import" && canImp ? "import" : (canDraw ? "draw" : "import");   // 线、点只导入了一半时仍打开对话框：卡上有「去导入」
+  const optSel = (v, t, cur) => `<option value="${v}" ${v === cur ? "selected" : ""}>${esc(t)}</option>`;
   const ov = document.createElement("div");
-  ov.id = "srcPick";
-  ov.style.cssText = "position:fixed;inset:0;z-index:60;background:rgba(24,20,16,.58);backdrop-filter:blur(2px);display:flex;align-items:center;justify-content:center;";
-  const profBtns = profs.length ? profs.map(pr => `
-    <button class="src-prof" data-pid="${pr.id}" style="display:block;width:100%;text-align:left;background:var(--ok-bg);border:1px solid rgba(91,122,58,.5);border-radius:8px;padding:10px 14px;margin-bottom:8px;cursor:pointer;font-size:13px;color:var(--text);font-family:inherit;transition:border-color .12s"
-      onmouseover="this.style.borderColor='var(--accent)'" onmouseout="this.style.borderColor='rgba(91,122,58,.5)'">
-      <b>✏ 自绘剖面「${esc(pr.name)}」</b>
-      <span style="display:block;font-size:11.5px;color:var(--text2);margin-top:3px">线 ${pr.drawLine.length} 顶点 · 点 ${pr.drawPts.length} 个</span>
-    </button>`).join("") : '<div class="mini" style="margin:6px 0">尚无绘制完成的剖面（线 ≥2 顶点 + 点 ≥1）</div>';
-  ov.innerHTML = `<div style="background:var(--panel);border-radius:12px;padding:20px 24px;min-width:430px;max-width:460px;box-shadow:0 16px 48px rgba(20,16,12,.32);border:1px solid var(--border)">
-    <h3 style="margin:0 0 4px;font-size:14.5px;font-weight:700;color:var(--accent-dk)">选择生成数据源</h3>
-    <div style="color:var(--text2);font-size:12px;margin-bottom:12px">本次「生成断面」使用哪一套线/点数据</div>
-    <div style="font-weight:600;font-size:12.5px;margin:6px 0">✏ 自绘剖面（地图工作台绘制）</div>
-    ${profBtns}
-    <hr style="border:none;border-top:1px dashed var(--border2);margin:10px 0"/>
-    <div style="font-weight:600;font-size:12.5px;margin:6px 0">📂 导入线/点（文件图层）</div>
-    <div class="row"><label>线套</label><span class="fill"><select id="srcLineSel" style="width:100%">${
-      lineImps.map(i => `<option value="${i.id}" ${i.id === S.genLineId ? "selected" : ""}>${esc(i.name)}</option>`).join("") || '<option value="">（无，请先在「导入线/点」组装载）</option>'
-    }</select></span></div>
-    <div class="row"><label>点套</label><span class="fill"><select id="srcPtsSel" style="width:100%">${
-      ptsImps.map(i => `<option value="${i.id}" ${i.id === S.genPtsId ? "selected" : ""}>${esc(i.name)}</option>`).join("") || '<option value="">（无，请先在「导入线/点」组装载）</option>'
-    }</select></span></div>
-    <button id="srcPickImpGo" class="btn small primary" style="width:100%;margin-top:8px" ${lineImps.length && ptsImps.length ? "" : "disabled"}>用所选导入套生成</button>
-    <div style="text-align:center;margin-top:10px"><button id="srcPickCancel" class="btn small">取消</button></div>
-  </div>`;
+  ov.className = "ov"; ov.id = "srcPick";
+  ov.innerHTML = `<div class="dlg" role="dialog" aria-label="生成断面图">
+    <div class="dh"><div class="t">生成断面图</div><div class="s">选择用哪条断面线。生成后进入第 2 步「断面图」调整与导出。</div></div>
+    <div class="db">
+      <div class="ocard${mode === "draw" ? " on" : ""}${canDraw ? "" : " dis"}" data-mode="draw">${ic("pencil", "lg")}
+        <div style="flex:1;min-width:0"><div class="ot">地图上画的断面线</div>
+          <div class="os">${canDraw ? "沿线提取高程与土种，断面点决定分段位置" : "还没有画好的断面线（至少 2 个顶点）"}</div>
+          ${canDraw ? `<div class="selrow"><label>断面</label><select id="srcProfSel">${profs.map(pr => optSel(pr.id, `${pr.name}（点 ${pr.drawPts.length} 个）`, pick.id)).join("")}</select></div>
+          <div class="selrow" id="srcAutoRow" style="display:none"><label>间距</label><input type="number" id="srcInterval" value="${+(S.cfg.ptInterval || 1)}" min="0.1" step="0.1"/><span class="mini">km</span><span class="mini" style="margin-left:4px">这个断面还没布点：按间距沿线自动布点</span></div>` : ""}</div>
+        <span class="rd"></span></div>
+      <div class="ocard${mode === "import" ? " on" : ""}${canImp ? "" : " dis"}" data-mode="import">${ic("import", "lg")}
+        <div style="flex:1;min-width:0"><div class="ot">导入的线、点文件</div>
+          <div class="os">用已导入的断面线图层与断面点图层${canImp ? "（点字段 / 筛选在侧栏「生成设置」里）" : ""}</div>
+          <div class="selrow"><label>线</label><select id="srcLineSel">${lineImps.map(i => optSel(i.id, i.name, S.genLineId)).join("") || '<option value="">（没有导入断面线）</option>'}</select></div>
+          <div class="selrow"><label>点</label><select id="srcPtsSel">${ptsImps.map(i => optSel(i.id, i.name, S.genPtsId)).join("") || '<option value="">（没有导入断面点）</option>'}</select>${ptsImps.length ? "" : `<button type="button" class="btn sm soft" id="srcGoImport">${ic("import", "sm")}去导入</button>`}</div></div>
+        <span class="rd"></span></div>
+    </div>
+    <div class="df"><span class="hint">生成后可在第 3 步「地图核对」回到地图核对断面点</span><span class="r"><button type="button" class="btn" id="srcPickCancel">取消</button><button type="button" class="btn primary lg" id="srcPickImpGo">生成断面图${ic("chevr", "sm")}</button></span></div></div>`;
   document.body.appendChild(ov);
-  ov.querySelectorAll(".src-prof").forEach(b => b.onclick = () => { ov.remove(); generateWithMode("draw", +b.dataset.pid); });
-  const go = ov.querySelector("#srcPickImpGo");
-  if (go) go.onclick = () => {
-    const lid = ov.querySelector("#srcLineSel").value, pid2 = ov.querySelector("#srcPtsSel").value;
-    if (!lid || !pid2) return log("请先选择导入线套与点套", "err");
-    S.genLineId = lid; S.genPtsId = pid2;
-    ov.remove(); generateWithMode("import");
+  const q = s => ov.querySelector(s);
+  const syncAutoRow = () => {
+    const pr = S.profiles.find(x => x.id === +(q("#srcProfSel") || { value: 0 }).value);
+    if (q("#srcAutoRow")) q("#srcAutoRow").style.display = pr && !pr.drawPts.length ? "" : "none";
   };
-  ov.querySelector("#srcPickCancel").onclick = () => ov.remove();
-  ov.addEventListener("click", e => { if (e.target === ov) ov.remove(); });
+  ov.querySelectorAll(".ocard").forEach(o => o.onclick = () => {
+    if (o.classList.contains("dis")) return;
+    mode = o.dataset.mode;
+    ov.querySelectorAll(".ocard").forEach(x => x.classList.toggle("on", x === o));
+    if (mode === "draw") syncAutoRow();
+    syncGo();
+  });
+  const syncGo = () => { q("#srcPickImpGo").disabled = mode === "draw" ? !canDraw : !canImp; };   // 线、点没导齐时不能生成
+  if (q("#srcProfSel")) q("#srcProfSel").onchange = syncAutoRow;
+  syncAutoRow();
+  syncGo();
+  const gi = q("#srcGoImport");
+  if (gi) gi.onclick = e => { e.stopPropagation(); ov.remove(); $("btnImportMenu").click(); };
+  q("#srcPickImpGo").onclick = () => {
+    if (mode === "draw") {
+      const pid = +(q("#srcProfSel") || { value: pick.id }).value;
+      const pr = S.profiles.find(x => x.id === pid) || pick;
+      if (!pr.drawPts.length) {   // 没布点：按对话框里的间距沿线自动布点
+        const iv = +(q("#srcInterval").value || 1);
+        S.cfg.ptInterval = iv;
+        if (S.activeProfile !== pid) { syncMapToProfile(); S.activeProfile = pid; syncProfileToMap(); }
+        placePointsAlongLine(iv);
+      }
+      ov.remove(); generateWithMode("draw", pid);
+    } else {
+      const lid = q("#srcLineSel").value, pid2 = q("#srcPtsSel").value;
+      if (!lid || !pid2) return log("请先导入断面线与断面点文件", "err");
+      S.genLineId = lid; S.genPtsId = pid2;
+      ov.remove(); generateWithMode("import");
+    }
+  };
+  q("#srcPickCancel").onclick = () => ov.remove();
+  ov.addEventListener("mousedown", e => { if (e.target === ov) ov.remove(); });
 }
 
-/* 按所选数据源生成断面（自绘：提交指定剖面的线/点；导入：激活所选线/点套后计算） */
+/* 按所选数据源生成断面（自绘：提交指定断面的线/点；导入：激活所选线/点套后计算） */
 async function generateWithMode(mode, profileId) {
   const c = S.cfg;
   c.sourceMode = mode;
@@ -4592,9 +6019,9 @@ async function generateWithMode(mode, profileId) {
     const pr = S.profiles.find(x => x.id === profileId) || currentProfile();
     if (pr.id !== S.activeProfile) { S.activeProfile = pr.id; syncProfileToMap(); }
     const line = pr.drawLine;
-    if (line.length < 2) return log(`剖面「${pr.name}」尚无自绘断面线（≥2 顶点）：请在地图工作台画线后重试`, "err");
+    if (line.length < 2) return log(`断面「${pr.name}」尚无自绘断面线（≥2 顶点）：请在地图工作台画线后重试`, "err");
     const pts = pr.drawPts;
-    if (!pts.length) return log(`剖面「${pr.name}」尚未布点（≥1）：请切换「📍 布点」模式沿线点击后重试`, "err");
+    if (!pts.length) return log(`断面「${pr.name}」尚未布点（≥1）：请切换「布点」模式沿线点击后重试`, "err");
     try {
       const r1 = await invoke("set_custom_line", { pts: line.map(p => [p[0], p[1]]), epsg: 4326 });
       await invoke("set_custom_points", {
@@ -4603,8 +6030,8 @@ async function generateWithMode(mode, profileId) {
         epsg: 4326,
       });
       const ub2 = $("useCustomBadge");
-      if (ub2) { ub2.textContent = `使用剖面「${pr.name}」自绘线点`; ub2.style.display = ""; }
-      log(`剖面「${pr.name}」用作断面：线 ${r1.vertices} 顶点 ${r1.length_km} km，点 ${pts.length} 个`);
+      if (ub2) { ub2.textContent = `使用断面「${pr.name}」自绘线点`; ub2.style.display = ""; }
+      log(`断面「${pr.name}」用作断面：线 ${r1.vertices} 顶点 ${r1.length_km} km，点 ${pts.length} 个`);
       compute(true);
     } catch (e) { log("生成失败: " + e, "err"); }
   } else {
@@ -4641,27 +6068,28 @@ async function generateWithMode(mode, profileId) {
 }
 
 /* ---------------- 导出 ---------------- */
-/* 导出分辨率选择弹层：返回倍率（Promise） */
+/* 导出格式 / 分辨率选择对话框（与全局 .dlg 视觉规范一致） */
 function pickExportFmt() {
   return new Promise(resolve => {
     const old = $("expFmt");
     if (old) old.remove();
     const ov = document.createElement("div");
-    ov.id = "expFmt";
-    ov.style.cssText = "position:fixed;inset:0;z-index:60;background:rgba(24,20,16,.5);display:flex;align-items:center;justify-content:center;";
-    ov.innerHTML = `<div style="background:var(--panel);border-radius:12px;padding:18px 22px;min-width:320px;box-shadow:var(--shadow-3);border:1px solid var(--border)">
-      <h3 style="margin:0 0 4px;font-size:14px;color:var(--accent-dk)">导出格式</h3>
-      <div style="color:var(--text2);font-size:11.5px;margin-bottom:10px">断面线 + 断面点，WGS84 坐标</div>
-      <div style="display:flex;gap:8px">
-        <button data-f="shp" class="btn small" style="flex:1;padding:9px 0"><b style="font-size:13px">Shapefile</b><br/><span style="font-size:10.5px;opacity:.75">.shp（UTF-8，GIS 直接打开）</span></button>
-        <button data-f="geojson" class="btn small" style="flex:1;padding:9px 0"><b style="font-size:13px">GeoJSON</b><br/><span style="font-size:10.5px;opacity:.75">.geojson（通用轻量）</span></button>
-      </div>
-      <div style="text-align:center;margin-top:10px"><button id="expFmtCancel" class="btn small">取消</button></div>
+    ov.className = "ov"; ov.id = "expFmt";
+    ov.innerHTML = `<div class="dlg sm" role="dialog" aria-label="导出格式">
+      <div class="dh"><div class="t">选择导出格式</div><div class="s">导出断面线与断面点（WGS84 坐标，可再次导入）</div></div>
+      <div class="db"><div class="pick-grid">
+        <button type="button" data-f="shp" class="pick-btn pri"><b>Shapefile</b><span>.shp · UTF-8</span></button>
+        <button type="button" data-f="geojson" class="pick-btn"><b>GeoJSON</b><span>.geojson · 通用轻量</span></button>
+      </div></div>
+      <div class="df"><span class="r"><button type="button" id="expFmtCancel" class="btn">取消</button></span></div>
     </div>`;
     document.body.appendChild(ov);
-    ov.querySelectorAll("button[data-f]").forEach(b => b.onclick = () => { ov.remove(); resolve(b.dataset.f); });
-    ov.querySelector("#expFmtCancel").onclick = () => { ov.remove(); resolve(null); };
-    ov.addEventListener("click", e => { if (e.target === ov) { ov.remove(); resolve(null); } });
+    const done = v => { ov.remove(); resolve(v); };
+    ov.querySelectorAll("button[data-f]").forEach(b => b.onclick = () => done(b.dataset.f));
+    ov.querySelector("#expFmtCancel").onclick = () => done(null);
+    ov.addEventListener("mousedown", e => { if (e.target === ov) done(null); });
+    ov.addEventListener("keydown", e => { if (e.key === "Escape") done(null); });
+    ov.querySelector("button[data-f]").focus();
   });
 }
 function pickExportScale(w, h) {
@@ -4669,68 +6097,220 @@ function pickExportScale(w, h) {
     const old = $("expScale");
     if (old) old.remove();
     const ov = document.createElement("div");
-    ov.id = "expScale";
-    ov.style.cssText = "position:fixed;inset:0;z-index:60;background:rgba(24,20,16,.5);display:flex;align-items:center;justify-content:center;";
-    const opts = [2, 3, 4, 1];
-    ov.innerHTML = `<div style="background:var(--panel);border-radius:12px;padding:18px 22px;min-width:360px;box-shadow:var(--shadow-3);border:1px solid var(--border)">
-      <h3 style="margin:0 0 4px;font-size:14px;color:var(--accent-dk)">导出分辨率</h3>
-      <div style="color:var(--text2);font-size:11.5px;margin-bottom:10px">当前图幅 ${w}×${h} px（矢量源，导出越高越清晰）</div>
-      <div style="display:flex;gap:8px">${opts.map(k =>
-        `<button data-k="${k}" class="btn small ${k === 3 ? "primary" : ""}" style="flex:1;padding:8px 0">
-          <b style="font-size:13px">${k}×</b><br/><span style="font-size:10.5px;color:inherit;opacity:.75">${w * k}×${h * k}</span>
-        </button>`).join("")}</div>
-      <div style="text-align:center;margin-top:10px"><button id="expCancel" class="btn small">取消</button></div>
+    ov.className = "ov"; ov.id = "expScale";
+    const opts = [1, 2, 3, 4];
+    ov.innerHTML = `<div class="dlg sm" role="dialog" aria-label="导出分辨率">
+      <div class="dh"><div class="t">选择导出分辨率</div><div class="s">当前图幅 ${w} × ${h} px（矢量源，倍率越高越清晰）</div></div>
+      <div class="db"><div class="pick-grid">${opts.map(k => {
+        const cmW = (w * k / 300 * 2.54).toFixed(1), cmH = (h * k / 300 * 2.54).toFixed(1);
+        return `<button type="button" data-k="${k}" class="pick-btn${k === 3 ? " pri" : ""}"><b>${k}×</b><span>${w * k} × ${h * k} px<br/>300 DPI ≈ ${cmW} × ${cmH} cm</span></button>`;
+      }).join("")}
+      </div></div>
+      <div class="df"><span class="hint">推荐 3× 用于报告/论文插图</span><span class="r"><button type="button" id="expCancel" class="btn">取消</button></span></div>
     </div>`;
     document.body.appendChild(ov);
-    ov.querySelectorAll("button[data-k]").forEach(b => b.onclick = () => { ov.remove(); resolve(+b.dataset.k); });
-    ov.querySelector("#expCancel").onclick = () => { ov.remove(); resolve(null); };
-    ov.addEventListener("click", e => { if (e.target === ov) { ov.remove(); resolve(null); } });
+    const done = v => { ov.remove(); resolve(v); };
+    ov.querySelectorAll("button[data-k]").forEach(b => b.onclick = () => done(+b.dataset.k));
+    ov.querySelector("#expCancel").onclick = () => done(null);
+    ov.addEventListener("mousedown", e => { if (e.target === ov) done(null); });
+    ov.addEventListener("keydown", e => { if (e.key === "Escape") done(null); });
+    ov.querySelector("button[data-k='3']").focus();
   });
 }
-async function exportPng() {
-  if (!S.result) return log("请先生成断面", "err");
-  const svg = $("figure");
-  const w0 = +svg.getAttribute("width"), h0 = +svg.getAttribute("height");
-  const scale = await pickExportScale(w0, h0);
-  if (!scale) return;
-  const src = svg.cloneNode(true);                 // 导出不含图面上的交互手柄（断面装饰的河流端点圆点等）
+/* ---------------- 导出前图面体检 ---------------- */
+function checkFigurePreflight() {
+  const issues = [], svg = $("figure");
+  if (!svg || !S.result) return issues;
+  const ctx = svg.__dragCtx;
+  // 1. 地名标注碰撞检测
+  const nameEls = [...svg.querySelectorAll('text[data-drag="name"]')];
+  const boxes = [];
+  nameEls.forEach(t => {
+    try { const b = t.getBBox(); if (b.width > 0 && b.height > 0) boxes.push({ txt: t.textContent, x1: b.x, y1: b.y, x2: b.x + b.width, y2: b.y + b.height }); } catch (_) {}
+  });
+  let clashN = 0;
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i], b = boxes[j];
+      if (Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1) > 3 && Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1) > 3) clashN++;
+    }
+  }
+  if (clashN > 0) issues.push({ level: "warn", msg: `检测到 ${clashN} 处地名标注重叠（可拖动地名或调高顶部留白）` });
+  // 2. 表格极小压缩字号检测
+  if (ctx) {
+    const tblTop = ctx.topY + ctx.terrainH + 30;
+    let tinyN = 0;
+    svg.querySelectorAll("text[font-size]").forEach(t => {
+      const y = +(t.getAttribute("y") || 0), fs = parseFloat(t.getAttribute("font-size"));
+      if (y > tblTop && isFinite(fs) && fs < 7.0) tinyN++;
+    });
+    if (tinyN > 0) issues.push({ level: "warn", msg: `表格中有 ${tinyN} 处文字因格宽偏窄被压缩至 7pt 以下（建议调宽格界或增大图幅宽）` });
+  }
+  // 3. 未命名默认点检测
+  const unnamed = (S.table || []).filter(r => !String(r.name || "").trim() || /^(地点|点|新点)\d+$/.test(String(r.name || "").trim())).length;
+  if (unnamed > 0) issues.push({ level: "info", msg: `仍有 ${unnamed} 个断面点使用默认名称（如“地点1”），正式成图前建议替换为实地地名` });
+  // 4. 跨 3 个及以上土类的过粗分段检测
+  const strip = S.result.soil_strip;
+  if (ctx && Array.isArray(strip) && strip.length && ctx.B) {
+    let coarse = 0;
+    for (let i = 0; i < ctx.B.length - 1; i++) {
+      const a = ctx.B[i], b = ctx.B[i + 1];
+      const tls = new Set(strip.filter(r => r.tl && r.b_km > a + 0.05 && r.a_km < b - 0.05).map(r => r.tl));
+      if (tls.size >= 3) coarse++;
+    }
+    if (coarse > 0) issues.push({ level: "info", msg: `有 ${coarse} 个分段跨越 ≥3 个真实土类，可开启「真实土壤带」核查或按 Alt+单击补点` });
+  }
+  return issues;
+}
+function confirmPreflight(title) {
+  const issues = checkFigurePreflight();
+  if (!issues.length) return Promise.resolve(true);
+  return new Promise(resolve => {
+    const body = `<div class="pf-list">${issues.map(it => `<div class="pf-item${it.level === "info" ? " info" : ""}"><span>${it.level === "info" ? "ℹ" : "⚠"}</span><span>${esc(it.msg)}</span></div>`).join("")}</div>`;
+    let settled = false;
+    const ov = uiDialog({
+      title: `${title}前图面体检`,
+      sub: `发现 ${issues.length} 项可优化提示（不强制拦截）`,
+      body, ok: "仍要导出", cancel: "返回修改", sm: false,
+      onSubmit: () => { settled = true; resolve(true); },
+    });
+    const obs = new MutationObserver(() => {
+      if (!document.body.contains(ov)) { obs.disconnect(); if (!settled) resolve(false); }
+    });
+    obs.observe(document.body, { childList: true });
+  });
+}
+function figureSvgXml(svg) {
+  const src = svg.cloneNode(true);
   src.querySelectorAll("[data-ui]").forEach(n => n.remove());
-  const xml = new XMLSerializer().serializeToString(src);
-  const url = URL.createObjectURL(new Blob([xml], { type: "image/svg+xml" }));
-  const img = new Image();
-  img.onload = async () => {
-    const w = +svg.getAttribute("width"), h = +svg.getAttribute("height");
-    const cv = document.createElement("canvas");
-    cv.width = w * scale; cv.height = h * scale;
-    const ctx = cv.getContext("2d");
-    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
-    ctx.drawImage(img, 0, 0, cv.width, cv.height);
-    URL.revokeObjectURL(url);
-    const blob = await new Promise(resolve => cv.toBlob(resolve, "image/png"));
-    const buf = await blob.arrayBuffer();
-    const p = await invoke("dlg_save", { title: "导出 PNG", defaultName: "土壤断面图.png", filterName: "PNG 图像", filterExt: "*.png" });
-    if (!p) return;
-    await invoke("write_bytes_file", { path: p, data: Array.from(new Uint8Array(buf)) });
-    log(`PNG 已导出: ${p}（${w * scale}×${h * scale} px）`);
-  };
-  img.onerror = () => log("SVG 渲染失败", "err");
-  img.src = url;
-};
-async function exportCsv() {
-  if (!S.result) return log("请先生成断面", "err");
+  src.removeAttribute("style"); src.setAttribute("xmlns", SVGNS);
+  return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(src);
+}
+function figureToPngBytes(svg, scale) {
+  return new Promise((resolve, reject) => {
+    const src = svg.cloneNode(true);
+    src.querySelectorAll("[data-ui]").forEach(n => n.remove());
+    const xml = new XMLSerializer().serializeToString(src);
+    const url = URL.createObjectURL(new Blob([xml], { type: "image/svg+xml" }));
+    const img = new Image();
+    img.onload = () => {
+      const w = +svg.getAttribute("width"), h = +svg.getAttribute("height");
+      const cv = document.createElement("canvas");
+      cv.width = w * scale; cv.height = h * scale;
+      const ctx = cv.getContext("2d");
+      ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      cv.toBlob(async blob => {
+        if (!blob) return reject(new Error("PNG 编码失败"));
+        const buf = await blob.arrayBuffer();
+        resolve({ bytes: Array.from(new Uint8Array(buf)), w: cv.width, h: cv.height });
+      }, "image/png");
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("SVG 渲染失败")); };
+    img.src = url;
+  });
+}
+function buildCsvText(res, table) {
   const head = ["点编号", "地名", "段起点km", "段终点km", "土种编号", "土类", "亚类", "土属", "土种", "行政区", "母岩母质", "颜色", "段内高程min", "段内高程mean", "段内高程max"];
-  const byNo = new Map(S.table.map(r => [r.no, r]));
-  const rows = S.result.segments.map(s => {
+  const byNo = new Map((table || []).map(r => [r.no, r]));
+  const rows = (res.segments || []).map(s => {
     const t = byNo.get(s.no) || {};
     return [s.no, t.name ?? "", (+s.x0_km).toFixed(3), (+s.x1_km).toFixed(3), t.code ?? s.code, t.tl ?? s.tl, t.yl ?? s.yl, t.ts ?? s.ts, t.tz ?? s.tz,
       t.admin ?? "", t.lith ?? "", s.color, s.emin.toFixed(1), s.emean.toFixed(1), s.emax.toFixed(1)].map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",");
   });
-  const csv = "\ufeff" + head.join(",") + "\n" + rows.join("\n");
+  return "\ufeff" + head.join(",") + "\n" + rows.join("\n");
+}
+async function exportPng() {
+  if (!S.result) return log("请先生成断面", "err");
+  if (!(await confirmPreflight("导出 PNG"))) return;
+  const svg = $("figure");
+  const w0 = +svg.getAttribute("width"), h0 = +svg.getAttribute("height");
+  const scale = await pickExportScale(w0, h0);
+  if (!scale) return;
+  try {
+    const src = svg.cloneNode(true);                 // 导出不含图面上的交互手柄
+    src.querySelectorAll("[data-ui]").forEach(n => n.remove());
+    const { bytes, w, h } = await figureToPngBytes(src, scale);
+    const p = await invoke("dlg_save", { title: "导出 PNG", defaultName: "土壤断面图.png", filterName: "PNG 图像", filterExt: "*.png" });
+    if (!p) return;
+    await invoke("write_bytes_file", { path: p, data: bytes });
+    log(`PNG 已导出: ${p}（${w}×${h} px）`);
+  } catch (e) { log(String(e), "err"); }
+};
+/* SVG 矢量导出：与 PNG 同源（去掉图面上的交互手柄），可再在矢量软件里编辑 */
+async function exportSvg() {
+  if (!S.result) return log("请先生成断面图", "err");
+  if (!(await confirmPreflight("导出 SVG"))) return;
+  const xml = figureSvgXml($("figure"));
+  const p = await invoke("dlg_save", { title: "导出 SVG", defaultName: "土壤断面图.svg", filterName: "SVG 矢量图", filterExt: "*.svg" });
+  if (!p) return;
+  await invoke("write_text_file", { path: p, content: xml });
+  log("SVG 已导出: " + p);
+}
+async function exportCsv() {
+  if (!S.result) return log("请先生成断面", "err");
+  const csv = buildCsvText(S.result, S.table);
   const p = await invoke("dlg_save", { title: "导出分段 CSV", defaultName: "断面土种分段表.csv", filterName: "CSV", filterExt: "*.csv" });
   if (!p) return;
   await invoke("write_text_file", { path: p, content: csv });
   log("CSV 已导出: " + p);
 };
+/* 多断面批量导出：遍历所有已画线且已布点的自绘断面，统一按当前样式批量输出 */
+async function batchExportProfiles() {
+  const ready = (S.profiles || []).filter(p => p.drawLine && p.drawLine.length >= 2 && p.drawPts && p.drawPts.length >= 1);
+  if (!ready.length) return log("没有可批量导出的已布点自绘断面", "err");
+  if (!S.soil.meta || !S.dem.meta) return log("请先装载土壤图与 DEM", "err");
+  const fmt = await new Promise(resolve => {
+    let settled = false;
+    const ov = uiDialog({
+      title: "批量导出全部断面",
+      sub: `共 ${ready.length} 条已布点断面，将按当前版式与要素设置依次输出`,
+      body: `<div class="row"><label>导出格式</label><select id="batchFmt" class="fill"><option value="png3">PNG 图片（3× 高清）</option><option value="svg">SVG 矢量图</option><option value="csv">分段统计 CSV</option></select></div>`,
+      ok: "选择导出文件夹…", cancel: "取消",
+      onSubmit: () => { settled = true; resolve($("batchFmt").value); },
+    });
+    const obs = new MutationObserver(() => { if (!document.body.contains(ov)) { obs.disconnect(); if (!settled) resolve(null); } });
+    obs.observe(document.body, { childList: true });
+  });
+  if (!fmt) return;
+  const dir = await invoke("dlg_open", { title: "选择批量导出文件夹", filterName: "", filterExt: "", pickDir: true });
+  if (!dir) return;
+  const prevPid = S.activeProfile, prevCustom = S.useCustom, prevTable = S.table, prevRes = S.result, prevBounds = S.cfg.boundsOverride;
+  let okN = 0;
+  try {
+    for (let i = 0; i < ready.length; i++) {
+      const pr = ready[i];
+      const safe = (pr.name || `断面${i + 1}`).replace(/[\\/:*?"<>|]/g, "_");
+      await invoke("set_custom_line", { pts: pr.drawLine, epsg: 4326 });
+      await invoke("set_custom_points", { pts: pr.drawPts.map(p => [p[0], p[1]]), names: pr.drawPts.map(p => p[2] || ""), epsg: 4326 });
+      const res = await invoke("compute_section", { req: Object.assign(buildReq(), { use_custom: true, points_override: [] }) });
+      S.table = res.points.map(p => ({ no: p.no, name: p.name, ch: +p.ch_km.toFixed(3), elev: +p.elev.toFixed(1), code: p.code, tz: p.tz, ts: p.ts, yl: p.yl, tl: p.tl, geo: "", profile: "", admin: p.admin || "", lith: p.lith || "", manual: false }));
+      S.cfg.boundsOverride = null;
+      if (fmt === "csv") {
+        await invoke("write_text_file", { path: `${dir}\\${safe}.csv`, content: buildCsvText(res, S.table) });
+      } else {
+        renderFigure(res);
+        if (fmt === "svg") {
+          await invoke("write_text_file", { path: `${dir}\\${safe}.svg`, content: figureSvgXml($("figure")) });
+        } else {
+          const { bytes } = await figureToPngBytes($("figure"), 3);
+          await invoke("write_bytes_file", { path: `${dir}\\${safe}.png`, data: bytes });
+        }
+      }
+      okN++;
+    }
+    uiToast(`批量导出完成：共 ${okN} 条断面`);
+    log(`批量导出完成：${okN}/${ready.length} 条断面 → ${dir}`);
+  } catch (e) {
+    log("批量导出中断: " + e, "err");
+  } finally {
+    S.activeProfile = prevPid; S.useCustom = prevCustom; S.table = prevTable; S.result = prevRes; S.cfg.boundsOverride = prevBounds;
+    syncProfileToMap();
+    if (prevRes) renderFigure(prevRes);
+    renderPointsTable();
+  }
+}
 
 /* ---------------- 项目保存/打开 ---------------- */
 /* 项目状态序列化（保存用；导入套坐标打开时按 path/layer 重新提取） */
@@ -4746,7 +6326,11 @@ function buildProjectState() {
 }
 /* 项目状态恢复（打开用；导入套坐标重新提取，底图按需重载） */
 async function applyProject(proj) {
-  Object.assign(S.cfg, proj.cfg || {});
+  const pc = proj.cfg || {};
+  Object.assign(S.cfg, pc);
+  S.cfg.show = Object.assign({ names: true, elev: true, zones: true, compass: true, axis: true, elevAxis: true, segGuides: false, endTags: true, scaleText: true, soilStrip: false, soilStripExport: false }, pc.show || {});
+  S.cfg.deco = Object.assign(decoDefaults(), pc.deco || {});
+  S.cfg.layout = Object.assign({ figW: 0, terrainH: 440, topPad: 1.22, stripH: 40, rowH: 52, fontScale: 1, fontScaleScope: "all", terrStyle: "soil", terrBandH: 0, terrBandAuto: true, terrLine: "color", terrLineColor: "#2f2b27", fontFamily: "", fontScope: "all", terr1: "#b0a99f", terr2: "#ccc7be", terr3: "#e5e2db", figTitle: "", endLeft: "", endRight: "" }, pc.layout || {});
   S.table = proj.table || [];
   if (Array.isArray(proj.profiles) && proj.profiles.length) {
     S.profiles = proj.profiles;
@@ -4795,27 +6379,136 @@ async function applyProject(proj) {
   if (P.dem) { S.dem.path = P.dem; S.dem.meta = await invoke("use_dem", { path: P.dem }); }
   buildSidebar(); renderPointsTable();
   if (S.soil.meta && S.dem.meta) refreshMap();
+  markDirty(false);
 }
-$("btnProjectSave").onclick = async () => {
-  const proj = buildProjectState();
-  const p = await invoke("dlg_save", { title: "保存项目", defaultName: "断面项目.json", filterName: "JSON", filterExt: "*.json" });
+/* ---------------- 未保存提醒与自动草稿恢复 ---------------- */
+const DRAFT_KEY = "ssm_draft_v1";
+S.__dirty = false;
+const saveDraftSoon = debounce(() => {
+  try {
+    const st = buildProjectState();
+    const hasWork = (st.profiles || []).some(p => (p.drawLine || []).length >= 2) || (st.table || []).length > 0 || !!(st.paths && (st.paths.soil || st.paths.dem));
+    if (hasWork) localStorage.setItem(DRAFT_KEY, JSON.stringify({ savedAt: Date.now(), state: st }));
+  } catch (_) {}
+}, 1500);
+function markDirty(dirty = true) {
+  S.__dirty = !!dirty;
+  const b = $("btnProjectSave");
+  if (b) b.classList.toggle("dirty", S.__dirty);
+  document.title = (S.__dirty ? "* " : "") + "土壤断面制图工具";
+  if (S.__dirty) saveDraftSoon();
+}
+window.addEventListener("beforeunload", e => {
+  if (!S.__dirty) return;
+  e.preventDefault();
+  e.returnValue = "";
+});
+/* ---------------- 样式模板保存 / 套用（不影响数据与点位） ---------------- */
+function buildStyleTemplate() {
+  const c = S.cfg, d = c.deco || decoDefaults();
+  return {
+    __type: "soil-section-style-v1",
+    layout: JSON.parse(JSON.stringify(c.layout || {})),
+    show: JSON.parse(JSON.stringify(c.show || {})),
+    rows: JSON.parse(JSON.stringify(c.rows || [])),
+    zones: JSON.parse(JSON.stringify(c.zones || [])),
+    axisStep: c.axisStep || 0,
+    curveRound: c.curveRound || 0,
+    orientation: c.orientation || "high_left",
+    codeScheme: c.codeScheme || "province",
+    colorLevel: c.colorLevel || "tz",
+    decoStyle: {
+      lithRange: d.lithRange, lithTint: d.lithTint, lithLines: d.lithLines, lithBases: d.lithBases,
+      legend: d.legend, lithScale: d.lithScale, dip: d.dip, dipMode: d.dipMode,
+      bndMode: d.bndMode, bndBend: d.bndBend, topT: d.topT, under1: d.under1, underT: d.underT, under2: d.under2,
+      riverName: d.riverName, riverLevel: d.riverLevel, peakElev: d.peakElev, reservoirLevel: d.reservoirLevel,
+    },
+  };
+}
+function applyStyleTemplateObj(tpl) {
+  if (!tpl || tpl.__type !== "soil-section-style-v1") throw new Error("不是有效的样式模板文件");
+  const snap = snapshotState(), c = S.cfg;
+  if (tpl.layout) c.layout = Object.assign({}, c.layout, tpl.layout);
+  if (tpl.show) c.show = Object.assign({}, c.show, tpl.show);
+  if (Array.isArray(tpl.rows) && tpl.rows.length) c.rows = tpl.rows;
+  if (Array.isArray(tpl.zones)) c.zones = tpl.zones;
+  if (tpl.axisStep != null) c.axisStep = tpl.axisStep;
+  if (tpl.curveRound != null) c.curveRound = tpl.curveRound;
+  if (tpl.orientation) c.orientation = tpl.orientation;
+  if (tpl.codeScheme) c.codeScheme = tpl.codeScheme;
+  if (tpl.colorLevel && COLOR_LV_META[tpl.colorLevel]) {
+    c.colorLevel = tpl.colorLevel;
+    const cr = (c.rows || []).find(r => r.key === "code");
+    if (cr) cr.label = COLOR_LV_META[tpl.colorLevel].codeLabel;
+  }
+  if (tpl.decoStyle) c.deco = Object.assign(c.deco || decoDefaults(), tpl.decoStyle);
+  pushUndo(snap);
+  buildSidebar();
+  if (S.result) { renderFigure(S.result); computeDebounced(); }
+}
+async function saveStyleTemplate() {
+  const p = await invoke("dlg_save", { title: "保存样式模板", defaultName: "断面样式模板.style.json", filterName: "样式模板 JSON", filterExt: "*.json" });
   if (!p) return;
-  await invoke("write_text_file", { path: p, content: JSON.stringify(proj, null, 2) });
-  log("项目已保存: " + p);
-};
-$("btnProjectOpen").onclick = async () => {
+  await invoke("write_text_file", { path: p, content: JSON.stringify(buildStyleTemplate(), null, 2) });
+  log("样式模板已保存: " + p);
+  uiToast("样式模板已保存");
+}
+async function applyStyleTemplate() {
+  const p = await invoke("dlg_open", { title: "套用样式模板", filterName: "样式模板 JSON", filterExt: "*.json", pickDir: false });
+  if (!p) return;
+  try {
+    const tpl = JSON.parse(await invoke("read_text_file", { path: p }));
+    applyStyleTemplateObj(tpl);
+    log("已套用样式模板: " + p);
+    uiToast("样式模板已套用");
+  } catch (e) { log("套用样式模板失败: " + e, "err"); }
+}
+/* 保存项目：已有路径直接写回；没有（或另存为）则选路径 */
+async function saveProject(saveAs = false) {
+  if (saveAs || !S.projPath) {
+    const p = await invoke("dlg_save", { title: "保存项目", defaultName: S.projPath ? S.projPath.split(/[\\/]/).pop() : "断面项目.json", filterName: "JSON", filterExt: "*.json" });
+    if (!p) return;
+    S.projPath = p;
+  }
+  await invoke("write_text_file", { path: S.projPath, content: JSON.stringify(buildProjectState(), null, 2) });
+  markDirty(false);
+  try { localStorage.removeItem(DRAFT_KEY); } catch (_) {}
+  log("项目已保存: " + S.projPath);
+  uiToast("项目已保存");
+}
+async function openProject() {
   const p = await invoke("dlg_open", { title: "打开项目", filterName: "JSON", filterExt: "*.json", pickDir: false });
   if (!p) return;
   try {
     const proj = JSON.parse(await invoke("read_text_file", { path: p }));
     await applyProject(proj);
+    S.projPath = p;
+    markDirty(false);
     log("项目已打开: " + p);
     compute(true);
   } catch (e) { log("打开项目失败: " + e, "err"); }
-};
+}
+$("btnProjectSave").onclick = () => saveProject(false);
+$("btnFileMenu").onclick = e => { e.stopPropagation(); openMenu($("btnFileMenu"), [
+  { title: "项目文件" },
+  { icon: "folder", label: "打开项目…", sub: ".json", onClick: openProject },
+  { icon: "save", label: "另存为…", onClick: () => saveProject(true) },
+  { sep: true },
+  { title: "样式模板" },
+  { icon: "layout", label: "保存样式模板…", sub: "仅版式与要素", onClick: saveStyleTemplate },
+  { icon: "import", label: "套用样式模板…", sub: "不影响数据", onClick: applyStyleTemplate }]); };
+document.querySelectorAll(".step").forEach(b => b.onclick = () => goStep(b.dataset.step));
+/* 工作台页签（参数 / 要素 / 装饰 / 版式）：一屏只看一组 */
+function applyRailTab(tab) {
+  S.__railTab = tab;
+  document.querySelectorAll("#rail .rt").forEach(x => x.classList.toggle("on", x.dataset.tab === tab));
+  document.querySelectorAll("#modalSidebar .rail-panel").forEach(p => p.classList.toggle("on", p.dataset.tab === tab));
+}
+document.querySelectorAll("#rail .rt").forEach(b => b.onclick = () => applyRailTab(b.dataset.tab));
+applyRailTab(S.__railTab || "params");
 
 /* ---------------- 其余按钮 ---------------- */
-// 生成断面：始终先让用户选择数据源（自绘剖面 / 导入套），保证指向性
+// 生成断面：始终先让用户选择数据源（自绘断面 / 导入套），保证指向性
 $("btnCompute").onclick = () => window.__generateSection();
 $("btnUndo").onclick = doUndo;
 $("btnRedo").onclick = doRedo;
@@ -4836,15 +6529,16 @@ $("btnCodesTpl").onclick = async () => {
   await invoke("write_text_file", { path: pth, content: JSON.stringify(tpl, null, 2) });
   log("模板已导出（修改后可导入覆盖）: " + pth);
 };
-$("btnCodesReset").onclick = async () => {
+async function resetBuiltinCodes() {
   try { await invoke("reset_builtin"); await loadBuiltin(); log("已恢复内置编码/色带表"); } catch (e) { log("恢复失败: " + e, "err"); }
-};
+}
 /* 导出当前编码方案表为 CSV（全省统一 / 区县重编随当前方案；色值 Hex 与 RGB 元组置末列，Excel 可直接打开） */
-$("btnCodesExport").onclick = async () => {
+async function exportCodesCsv() {
+  const lv = S.cfg.colorLevel || "tz", meta = COLOR_LV_META[lv] || COLOR_LV_META.tz;
   const useCounty = S.cfg.codeScheme === "county" && S.builtinCounty;
   if (useCounty && !S.builtinCounty.codes.length) return log("区县方案尚未生成：请先装载土壤图并切换为区县重编", "err");
-  const all = useCounty ? S.builtinCounty.codes : S.builtin.codes;
-  const cmap = useCounty ? S.builtinCounty.colorByName : (S.builtin.colorByName || {});
+  const srcTbl = useCounty ? S.builtinCounty : S.builtin;
+  const all = levelCodeRows(srcTbl.codes || [], lv);
   const q = ($("codeSearch")?.value || "").trim();
   const rows = all.filter(r => !q || [r.code, r.tz, r.ts, r.yl, r.tl].some(v => String(v || "").includes(q)));
   const rgbOf = (hex) => {
@@ -4853,19 +6547,22 @@ $("btnCodesExport").onclick = async () => {
     return `(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)})`;
   };
   const esc2 = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
-  const csv = ["\uFEFF编号,土类,亚类,土属,土种,色值Hex,RGB"]
-    .concat(rows.map(r => [r.code, r.tl, r.yl, r.ts, r.tz, (cmap[r.tz] || cmap[r.tl] || ""), rgbOf(cmap[r.tz] || cmap[r.tl] || "")].map(esc2).join(",")))
+  const csv = [`\uFEFF${meta.codeLabel},土类,亚类,土属,土种,色值Hex,RGB`]
+    .concat(rows.map(r => {
+      const hx = levelColorOf(srcTbl, lv, r.tz, r.ts, r.yl, r.tl);
+      return [r.code, r.tl, r.yl, r.ts, r.tz, hx, rgbOf(hx)].map(esc2).join(",");
+    }))
     .join("\r\n");
-  const schemeName = useCounty ? "区县重编" : "全省统一";
+  const schemeName = `${useCounty ? "区县重编" : "全省统一"}-${meta.name}级`;
   const suffix = q ? "-" + q : "";
-  const pth = await invoke("dlg_save", { title: `导出编码表（${schemeName}）`, defaultName: `土种编码表-${schemeName}${suffix}.csv`, filterName: "CSV", filterExt: "*.csv" });
+  const pth = await invoke("dlg_save", { title: `导出编码表（${schemeName}）`, defaultName: `土壤编码表-${schemeName}${suffix}.csv`, filterName: "CSV", filterExt: "*.csv" });
   if (!pth) return;
   await invoke("write_text_file", { path: pth, content: csv });
   log(`编码表已导出（${schemeName}，${rows.length} 条${q ? "，含搜索筛选" : ""}）: ` + pth);
 };
 $("btnAddPoint").onclick = async () => {
   if (S.useCustom) {
-    // 自绘模式：同步往当前剖面点集加一个点（断面线起点），提交后端并重算，
+    // 自绘模式：同步往当前断面点集加一个点（断面线起点），提交后端并重算，
     // 否则重算以旧点集为准，表格新增行会"复活消失"
     const line = currentProfile().drawLine;
     if (line.length < 2) return log("自绘模式：请先绘制断面线，再新增点", "err");
@@ -4874,42 +6571,71 @@ $("btnAddPoint").onclick = async () => {
     // 编辑错行会把原首点移走而新点留在原位（表现为"只添加了一个点，原来的还在"）
     const mid = pointAtKm(line, lineLenKm(line) / 2);
     const newNo = pr.drawPts.length + 1;
-    pr.drawPts.push([mid[0], mid[1], "点" + newNo]);
+    pr.drawPts.push([mid[0], mid[1], "地点" + newNo]);
     S.map.pts = pr.drawPts.slice();
     updateDrawSources();
     try { await commitCustomPoints(); } catch (e) { log("点提交失败: " + e, "err"); }
     S.__flashRow = newNo;   // 表格渲染时定位高亮新行
     computeDebounced();
-    log(`已在「${pr.name}」线中点（约 ${(lineLenKm(line) / 2).toFixed(1)} km）新增点${newNo}：请修改「里程 km」将其移到目标位置`);
+    log(`已在「${pr.name}」线中点（约 ${(lineLenKm(line) / 2).toFixed(1)} km）新增地点${newNo}：请修改「里程 km」将其移到目标位置`);
     return;
   }
   const no = (S.table.reduce((m, r) => Math.max(m, r.no), 0) || 0) + 1;
-  S.table.push({ no, name: "新点" + no, ch: 0, elev: 0, code: "", tz: "", ts: "", yl: "", tl: "", geo: "", profile: "", admin: "", lith: "", manual: true });
+  S.table.push({ no, name: "地点" + no, ch: 0, elev: 0, code: "", tz: "", ts: "", yl: "", tl: "", geo: "", profile: "", admin: "", lith: "", manual: true });
   renderPointsTable();
-  log(`已新增点 ${no}：请填写「里程 km」列，将自动沿线定位并提取土种/高程`);
+  log(`已新增地点 ${no}：请填写「里程 km」列，将自动沿线定位并提取土种/高程`);
 };
-$("btnResetPoints").onclick = () => {
+function resetPointsFromSource() {
   if (!S.result) return;
   S.table = S.result.points.map(p => ({
     no: p.no, name: p.name, ch: +p.ch_km.toFixed(3), elev: +p.elev.toFixed(1),
     code: p.code, tz: p.tz, ts: p.ts, yl: p.yl, tl: p.tl, geo: "", profile: "", admin: p.admin || "", lith: p.lith || "", manual: false,
   }));
   renderPointsTable(); computeDebounced();
-  log("断面点表格已从数据源重置");
-};
-$("btnAutoBounds").onclick = () => {
+  log("断面点表格已恢复为数据源取值");
+}
+function resetAutoBounds() {
   const snap = snapshotState();
   S.cfg.boundsOverride = null;
   if (S.result) renderFigure(S.result);
   pushUndo(snap);
   log("分段格宽已恢复自动分配（maximin）");
+}
+/* 页签栏右侧的「更多」：恢复类操作统一收在这里，统一叫“恢复…” */
+$("btnPointsMore").onclick = e => { e.stopPropagation(); openMenu($("btnPointsMore"), [
+  { icon: "reset", label: "恢复数据源取值", sub: "放弃表格里的手工修改", disabled: !S.result, onClick: resetPointsFromSource },
+  { icon: "fit", label: "恢复自动格宽", sub: "撤销拖动过分段边界", disabled: !S.result, onClick: resetAutoBounds }]); };
+const __tap = $("btnTableAutoPts");
+if (__tap) __tap.onclick = e => {
+  e.stopPropagation();
+  if (!S.useCustom || currentProfile().drawLine.length < 2) return log("仅自绘断面支持自动布点", "err");
+  const pop = openPopover(__tap, `<div class="row" style="margin:0 0 6px;gap:6px"><span class="mini">间距</span><input type="number" id="tblPtInterval" value="${+(S.cfg.ptInterval || 1)}" min="0.1" step="0.1" style="width:64px" title="间隔 km"/><span class="mini">km</span><button type="button" class="btn sm primary" id="btnTblAutoGo">${ic("pin", "sm")}等距布点</button></div>
+    <div class="row" style="margin:0;padding-top:6px;border-top:1px solid var(--border)"><button type="button" class="btn sm soft" id="btnTblSmartGo" style="width:100%" title="按沿线真实土壤图斑自动识别土种变化并布点">${ic("section", "sm")}按土种变化智能布点</button></div>`);
+  if (!pop) return;
+  const inp = $("tblPtInterval");
+  inp.oninput = () => { S.cfg.ptInterval = +inp.value || 1; };
+  $("btnTblAutoGo").onclick = async () => {
+    const iv = +(inp.value || 1);
+    S.cfg.ptInterval = iv;
+    closeMenu();
+    placePointsAlongLine(iv);
+    try { await commitCustomPoints(); } catch (err) { log("点提交失败: " + err, "err"); }
+    compute(true);
+  };
+  $("btnTblSmartGo").onclick = () => { closeMenu(); smartPlacePoints(true); };
+  inp.focus();
 };
+$("btnCodesMore").onclick = e => { e.stopPropagation(); openMenu($("btnCodesMore"), [
+  { icon: "reset", label: "恢复内置编码", sub: "放弃导入的编码 / 色带", onClick: resetBuiltinCodes },
+  { icon: "table", label: "导出编码表 CSV…", sub: "含色值 Hex 与 RGB", onClick: exportCodesCsv }]); };
 document.querySelectorAll("#cellBar button[data-mb]").forEach(b => b.onclick = () => {
   const i = +$("cellBar").dataset.i;
   const step = Math.max(0.05, +$("cellStep").value || 0.5);
   const d = +b.dataset.mb * step;
   moveBound(b.dataset.side === "L" ? i : i + 1, d);
 });
+if ($("cellStartKm")) $("cellStartKm").onchange = e => { const i = +$("cellBar").dataset.i; if (i > 0) setBoundDirect(i, +e.target.value); };
+if ($("cellEndKm")) $("cellEndKm").onchange = e => { const i = +$("cellBar").dataset.i; setBoundDirect(i + 1, +e.target.value); };
 $("cellBarClose").onclick = () => { S.cfg.cellSel = null; S.cfg.bandSel = null; hideCellBar(); if (S.result) renderFigure(S.result); };
 /* 行分段编辑条：文字 / 中点拆分 / 合并右段 */
 const __bt = $("bandText");
@@ -4968,12 +6694,48 @@ if (__bm) __bm.onclick = () => {
 };
 const cs2 = $("codeSearch");
 if (cs2) cs2.oninput = renderCodesTable;
+/* 页签切换：面板与页签栏右侧的工具一起换 */
+function syncTabTools() {
+  const cur = (document.querySelector(".tab.active") || {}).dataset;
+  document.querySelectorAll(".pane-only").forEach(s => s.classList.toggle("on", !!cur && s.dataset.pane === cur.tab));
+}
 document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
   document.querySelectorAll(".tab").forEach(x => x.classList.remove("active"));
   t.classList.add("active");
   document.querySelectorAll(".tabpanes > .pane").forEach(p => p.classList.remove("active"));
   $("pane-" + t.dataset.tab).classList.add("active");
+  const ft = $("fmTabs");
+  if (ft && ft.classList.contains("collapsed")) { ft.classList.remove("collapsed"); figZoomApply(); }
+  syncTabTools();
 });
+syncTabTools();
+/* 工作台底部表格区：拖拽分隔条自由调高（110~420 px） + 一键收起/展开 */
+(() => {
+  const sp = $("fmSplitter"), ft = $("fmTabs"), tg = $("btnTabsToggle");
+  if (tg && ft) tg.onclick = () => {
+    ft.classList.toggle("collapsed");
+    setTimeout(figZoomApply, 0);
+  };
+  if (sp && ft) sp.addEventListener("pointerdown", e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    ft.classList.remove("collapsed");
+    const y0 = e.clientY, h0 = ft.getBoundingClientRect().height;
+    sp.classList.add("dragging");
+    const move = ev => {
+      const nh = Math.max(110, Math.min(420, Math.round(h0 - (ev.clientY - y0))));
+      ft.style.height = nh + "px";
+      figZoomApply();
+    };
+    const up = () => {
+      sp.classList.remove("dragging");
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  });
+})();
 
 /* ---------------- 内置表加载与启动 ---------------- */
 async function loadBuiltin() {
@@ -4982,17 +6744,47 @@ async function loadBuiltin() {
     S.builtin.codes = bt.codes || [];
     S.builtin.colors = bt.colors || [];
     S.builtin.tlNames = bt.tl_names || [];
-    S.builtin.colorByName = {};
-    (S.builtin.colors || []).forEach(cc => { S.builtin.colorByName[cc.name || cc.tl] = cc.hex || cc.color; });
+    S.builtin.colorByName = {}; S.builtin.colorByLevel = {};
+    (S.builtin.colors || []).forEach(cc => {
+      const hx = cc.hex || cc.color, nm = cc.name || cc.tl;
+      S.builtin.colorByName[nm] = hx;
+      if (cc.level) S.builtin.colorByLevel[cc.level + "|" + nm] = hx;
+    });
     S.builtinCounty = null;
     if (bt.county) {
-      const m = {};
-      (bt.county.colors || []).forEach(cc => { m[cc.name || cc.tl] = cc.hex || cc.color; });
-      S.builtinCounty = { codes: bt.county.codes || [], colorByName: m };
+      const m = {}, ml = {};
+      (bt.county.colors || []).forEach(cc => {
+        const hx = cc.hex || cc.color, nm = cc.name || cc.tl;
+        m[nm] = hx;
+        if (cc.level) ml[cc.level + "|" + nm] = hx;
+      });
+      S.builtinCounty = { codes: bt.county.codes || [], colorByName: m, colorByLevel: ml };
     }
     renderCodesTable();
     buildSidebar();
   } catch (e) { /* 未初始化时忽略 */ }
+}
+/* 色带层级切换：土种 ↔ 土属 ↔ 亚类 ↔ 土类（同步更新色带行标题、编码、着色、跨格合并与编码表） */
+async function applyColorLevel(v) {
+  const lv = COLOR_LV_META[v] ? v : "tz";
+  S.cfg.colorLevel = lv;
+  const codeRow = (S.cfg.rows || []).find(r => r.key === "code");
+  if (codeRow) codeRow.label = COLOR_LV_META[lv].codeLabel;
+  (S.table || []).forEach(r => { if (r) r.code = ""; });   // 清空旧层级编号，由后端按新层级重算
+  if (S.result && $("figure") && $("figure").__dragCtx) {
+    await compute(true);
+    S.cfg.rows.forEach(rw => {
+      if (rw.band && rw.key === "code") {
+        const sg = initBandSegs(rw);
+        if (sg) { if (!S.cfg.rowBands) S.cfg.rowBands = {}; S.cfg.rowBands[rw.key] = sg; }
+      }
+    });
+    renderFigure(S.result);
+  }
+  renderCodesTable();
+  buildSidebar();
+  markDirty(true);
+  log(`色带层级已切换为「${COLOR_LV_META[lv].name}」（${COLOR_LV_META[lv].codeLabel} + ${COLOR_LV_META[lv].name}级标准色带）`);
 }
 /* 编码方案切换：全省统一 ↔ 区县重编（重算编号/颜色 → 拉方案表 → band 快照按新值序列重建） */
 async function applyCodeScheme(v) {
@@ -5023,6 +6815,22 @@ async function applyCodeScheme(v) {
       await loadBuiltin();
     }
   } catch (e) { /* 便携目录缺失时由「图层」组手动初始化 */ }
+  setWorkspace("map");
   setTimeout(() => { initMapLibre(); }, 60);   // 主界面常驻地图
   if (S.soil.meta && S.dem.meta) refreshMap();
+  // 启动检查自动草稿：有未保存草稿时提供非侵入式恢复入口
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (raw) {
+      const d = JSON.parse(raw);
+      if (d && d.state && Date.now() - (d.savedAt || 0) < 7 * 86400 * 1000) {
+        const tm = new Date(d.savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        uiToast(`检测到上次未保存草稿（${tm}）`, "恢复草稿", async () => {
+          await applyProject(d.state);
+          log("已从自动草稿恢复上次会话");
+          if (S.soil.meta && S.dem.meta) compute(true);
+        }, 8000);
+      }
+    }
+  } catch (_) {}
 })();

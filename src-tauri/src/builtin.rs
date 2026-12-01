@@ -9,8 +9,16 @@ pub static COLORS_JSON: &str = include_str!("../resources/soil_colors.json");
 pub struct Builtin {
     /// 土种名 -> 编号
     pub code_by_tz: HashMap<String, String>,
-    /// 任意层级名称 -> 颜色
+    /// 土属名 -> GB/T 17296-2009 土属代码
+    pub code_by_ts: HashMap<String, String>,
+    /// 亚类名 -> GB/T 17296-2009 亚类代码
+    pub code_by_yl: HashMap<String, String>,
+    /// 土类名 -> GB/T 17296-2009 土类代码
+    pub code_by_tl: HashMap<String, String>,
+    /// 任意层级名称 -> 颜色（兜底）
     pub color_by_name: HashMap<String, String>,
+    /// (层级名 "土类"|"亚类"|"土属"|"土种", 名称) -> 颜色（避免跨层级同名冲突，如 亚类/土属 同名）
+    pub color_by_level: HashMap<(String, String), String>,
     /// 土类名列表（供下拉）
     pub tl_names: Vec<String>,
     /// 土种全表（前端展示）
@@ -21,17 +29,24 @@ pub struct Builtin {
 static BUILTIN: OnceLock<Builtin> = OnceLock::new();
 
 /// 由外部 JSON 构建（用户导入覆盖用）；格式与内置表一致：
-/// codes: [{code,tz,ts,yl,tl}]，colors: [{name,hex,level}]
+/// codes: [{code,tz,ts,yl,tl,ts_code?,yl_code?,tl_code?}]，colors: [{name,hex,level}]
 pub fn build(codes: Value, colors: Value) -> Builtin {
-    let mut b = Builtin { code_by_tz: HashMap::new(), color_by_name: HashMap::new(), tl_names: Vec::new(), codes, colors };
+    let mut b = Builtin {
+        code_by_tz: HashMap::new(), code_by_ts: HashMap::new(), code_by_yl: HashMap::new(), code_by_tl: HashMap::new(),
+        color_by_name: HashMap::new(), color_by_level: HashMap::new(),
+        tl_names: Vec::new(), codes, colors,
+    };
     if let Some(arr) = b.codes.as_array() {
         for it in arr {
-            if let (Some(tz), Some(cd)) = (
-                it.get("tz").and_then(|v| v.as_str()),
-                it.get("code").and_then(|v| v.as_str()),
-            ) {
-                if !tz.is_empty() { b.code_by_tz.insert(tz.to_string(), cd.to_string()); }
-            }
+            let gs = |k: &str| it.get(k).and_then(|v| v.as_str()).unwrap_or("").trim();
+            let (tz, cd) = (gs("tz"), gs("code"));
+            if !tz.is_empty() && !cd.is_empty() { b.code_by_tz.insert(tz.to_string(), cd.to_string()); }
+            let (ts, tsc) = (gs("ts"), gs("ts_code"));
+            if !ts.is_empty() && !tsc.is_empty() { b.code_by_ts.entry(ts.to_string()).or_insert_with(|| tsc.to_string()); }
+            let (yl, ylc) = (gs("yl"), gs("yl_code"));
+            if !yl.is_empty() && !ylc.is_empty() { b.code_by_yl.entry(yl.to_string()).or_insert_with(|| ylc.to_string()); }
+            let (tl, tlc) = (gs("tl"), gs("tl_code"));
+            if !tl.is_empty() && !tlc.is_empty() { b.code_by_tl.entry(tl.to_string()).or_insert_with(|| tlc.to_string()); }
         }
     }
     if let Some(arr) = b.colors.as_array() {
@@ -40,8 +55,12 @@ pub fn build(codes: Value, colors: Value) -> Builtin {
                 it.get("name").and_then(|v| v.as_str()),
                 it.get("hex").and_then(|v| v.as_str()),
             ) {
-                if it.get("level").and_then(|v| v.as_str()) == Some("土类") {
+                let lv = it.get("level").and_then(|v| v.as_str()).unwrap_or("");
+                if lv == "土类" {
                     b.tl_names.push(nm.to_string());
+                }
+                if !lv.is_empty() {
+                    b.color_by_level.insert((lv.to_string(), nm.to_string()), hx.to_string());
                 }
                 b.color_by_name.insert(nm.to_string(), hx.to_string());
             }
@@ -81,9 +100,29 @@ impl Builtin {
     pub fn code_of_ov(&self, tz: &str) -> Option<String> {
         self.code_by_tz.get(tz).cloned()
     }
+    pub fn code_of_level(&self, level: &str, tz: &str, ts: &str, yl: &str, tl: &str) -> Option<String> {
+        match level {
+            "tl" => self.code_by_tl.get(tl).cloned(),
+            "yl" => self.code_by_yl.get(yl).cloned().or_else(|| self.code_by_tl.get(tl).cloned()),
+            "ts" => self.code_by_ts.get(ts).cloned().or_else(|| self.code_by_yl.get(yl).cloned()),
+            _ => self.code_by_tz.get(tz).cloned(),
+        }
+    }
     pub fn color_of_ov(&self, tz: &str, ts: &str, yl: &str, tl: &str) -> String {
-        for nm in [tz, ts, yl, tl] {
+        self.color_of_level("tz", tz, ts, yl, tl)
+    }
+    pub fn color_of_level(&self, level: &str, tz: &str, ts: &str, yl: &str, tl: &str) -> String {
+        let chain: &[(&str, &str)] = match level {
+            "tl" => &[("土类", tl)],
+            "yl" => &[("亚类", yl), ("土类", tl)],
+            "ts" => &[("土属", ts), ("亚类", yl), ("土类", tl)],
+            _ => &[("土种", tz), ("土属", ts), ("亚类", yl), ("土类", tl)],
+        };
+        for &(lv, nm) in chain {
             if !nm.is_empty() {
+                if let Some(c) = self.color_by_level.get(&(lv.to_string(), nm.to_string())) {
+                    return c.clone();
+                }
                 if let Some(c) = self.color_by_name.get(nm) {
                     return c.clone();
                 }
