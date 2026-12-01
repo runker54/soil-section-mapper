@@ -107,6 +107,101 @@ function profileSequence(tl, yl, tz) {
   return mod.map(([l, c, w]) => [l, c, w / sum]);
 }
 
+/* ---------------- 出版主题色板（v0.0.14：报告附图 / 学术期刊 / 地质构造） ---------------- */
+const THEME_PALETTES = {
+  report: {
+    name: "报告附图",
+    frame: "#2b2723", ink: "#24201c", subInk: "#4a443e", axisInk: "#3a352f",
+    grid: "#e2dcd2", tblHeadBg: "#f7f5f0", tblRule: "#bdb5a8", bandDiv: "#6d655c",
+    legBg: "#faf8f4", legStroke: "#c5bdb0", legTitle: "#6e4722", legSep: "#dfd8cc",
+    lithOp: 0.66, underOp: 0.50,
+  },
+  journal: {
+    name: "学术期刊",
+    frame: "#1a1a1a", ink: "#141414", subInk: "#3a3a3a", axisInk: "#222222",
+    grid: "#e6e6e6", tblHeadBg: "transparent", tblRule: "#cccccc", bandDiv: "#555555",
+    legBg: "#ffffff", legStroke: "#b8b8b8", legTitle: "#1a1a1a", legSep: "#dcdcdc",
+    lithOp: 0.54, underOp: 0.40,
+  },
+  geology: {
+    name: "地质构造",
+    frame: "#2b2723", ink: "#24201c", subInk: "#4a443e", axisInk: "#3a352f",
+    grid: "#e2dcd2", tblHeadBg: "#f6f3ec", tblRule: "#b6aea0", bandDiv: "#5c4d3e",
+    legBg: "#faf8f4", legStroke: "#bfb6a8", legTitle: "#5e3b1b", legSep: "#dbd3c5",
+    lithOp: 0.76, underOp: 0.60,
+  },
+};
+function themeOf(lay) {
+  const k = lay && THEME_PALETTES[lay.theme] ? lay.theme : "report";
+  return THEME_PALETTES[k];
+}
+function defaultLayoutCfg() {
+  return {
+    theme: "report", tableStyle: "boxed",
+    figW: 0, terrainH: 440, topPad: 1.22, stripH: 40, rowH: 52,
+    fontScale: 1, fontScaleScope: "all", terrStyle: "soil", terrBandH: 0, terrBandAuto: true,
+    terrLine: "color", terrLineColor: "#2b2723", fontFamily: "", fontScope: "all",
+    terr1: "#b0a99f", terr2: "#ccc7be", terr3: "#e5e2db", figTitle: "", endLeft: "", endRight: "",
+  };
+}
+function defaultShowCfg() {
+  return {
+    names: true, elev: true, zones: true, compass: true, axis: true,
+    elevAxis: true, elevAxisRight: false, segGuides: false, endTags: true,
+    scaleBar: true, scaleText: true, soilStrip: false, soilStripExport: false,
+  };
+}
+/* 一键切换出版主题：仅改版式/显示/岩纹审美参数，不改动数据、点位、地名偏移或用户指定的真实下伏岩性 */
+function applyThemePreset(name) {
+  if (!THEME_PALETTES[name]) return;
+  const snap = snapshotState(), c = S.cfg;
+  if (!c.layout) c.layout = defaultLayoutCfg();
+  if (!c.show) c.show = defaultShowCfg();
+  if (!c.deco) c.deco = decoDefaults();
+  c.layout.theme = name;
+  if (name === "report") {
+    c.layout.tableStyle = "boxed";
+    c.layout.terrLineColor = "#2b2723";
+    c.layout.fontFamily = "";
+    c.show.elevAxis = true;
+    c.show.elevAxisRight = false;
+    c.show.scaleBar = true;
+    c.show.scaleText = true;
+    c.show.endTags = true;
+    c.show.segGuides = false;
+  } else if (name === "journal") {
+    c.layout.tableStyle = "journal";
+    c.layout.terrLineColor = "#1a1a1a";
+    c.layout.fontFamily = "'Times New Roman', SimSun, serif";
+    c.layout.fontScope = "all";
+    c.show.elevAxis = true;
+    c.show.elevAxisRight = true;
+    c.show.scaleBar = true;
+    c.show.scaleText = false;
+    c.show.endTags = true;
+    c.show.segGuides = false;
+  } else if (name === "geology") {
+    c.layout.tableStyle = "boxed";
+    c.layout.terrLineColor = "#2b2723";
+    c.layout.fontFamily = "";
+    c.show.elevAxis = true;
+    c.show.elevAxisRight = false;
+    c.show.scaleBar = true;
+    c.show.scaleText = true;
+    c.show.endTags = true;
+    c.show.segGuides = true;
+    c.deco.lithOn = true;
+    c.deco.lithLines = true;
+    c.deco.lithBases = true;
+    c.deco.topT = 28;
+    if (!c.deco.under1 || c.deco.under1 === "none") c.deco.under1 = "unknown";
+  }
+  pushUndo(snap);
+  buildSidebar();
+  if (S.result) renderFigure(S.result);
+  log(`已切换出版主题：${THEME_PALETTES[name].name}`);
+}
+
 /* ---------------- 全局状态 ---------------- */
 const S = {
   gdal: { dir: "", ok: false, version: "" },
@@ -141,7 +236,7 @@ const S = {
       { key: "tl", label: "土类", on: false, band: true },
       { key: "admin", label: "行政区", on: false, band: true },
     ],
-    show: { names: true, elev: true, zones: true, compass: true, axis: true, elevAxis: true, segGuides: false, endTags: true, scaleText: true, soilStrip: false, soilStripExport: false },
+    show: defaultShowCfg(),
     sourceMode: "draw",   // 断面数据来源：draw=自绘当前断面 / import=导入线点文件
     boundsOverride: null,   // 手动分段边界（拖拽产生；null = 自动 maximin）
     labelOffsets: null,     // 地名手动放置偏移 { [no]: {dx,dy} }
@@ -149,7 +244,7 @@ const S = {
     cellSel: null,          // 当前选中格子
     rowBands: null,         // 行级独立分段 { [rowKey]: [{a,b,text},...] }（与土种格不对齐；相邻同值合并初始化）
     bandSel: null,          // 当前选中的行分段 { key, k }
-    layout: { figW: 0, terrainH: 440, topPad: 1.22, stripH: 40, rowH: 52, fontScale: 1, fontScaleScope: "all", terrStyle: "soil", terrBandH: 0, terrBandAuto: true, terrLine: "color", terrLineColor: "#2f2b27", fontFamily: "", fontScope: "all", terr1: "#b0a99f", terr2: "#ccc7be", terr3: "#e5e2db", figTitle: "", endLeft: "", endRight: "" },
+    layout: defaultLayoutCfg(),
   },
   table: [],
   result: null,
@@ -1175,8 +1270,10 @@ function buildSidebar() {
         <label class="chip"><input type="checkbox" id="showCompass" ${c.show.compass ? "checked" : ""}/>指针</label>
         <label class="chip"><input type="checkbox" id="showAxis" ${c.show.axis ? "checked" : ""}/>距离轴</label>
         <label class="chip"><input type="checkbox" id="showElevAxis" ${c.show.elevAxis ? "checked" : ""}/>高程轴</label>
+        <label class="chip" title="在图框右侧对称显示高程刻度（学术期刊双侧读数规范）"><input type="checkbox" id="showElevAxisRight" ${c.show.elevAxisRight ? "checked" : ""}/>右高程轴</label>
         <label class="chip" title="在各土种分段界线处画从地形到距离轴的细虚垂线"><input type="checkbox" id="showSegGuides" ${c.show.segGuides ? "checked" : ""}/>土种垂线</label>
         <label class="chip" title="在图框左上/右上角标注断面端点代号与方位（如 A (西南) — A' (东北)）"><input type="checkbox" id="showEndTags" ${c.show.endTags ? "checked" : ""}/>端点方位</label>
+        <label class="chip" title="在图底绘制黑白交替图形比例尺条与垂直夸张倍数（插进文档缩放依然准确）"><input type="checkbox" id="showScaleBar" ${c.show.scaleBar !== false ? "checked" : ""}/>图形比例尺</label>
         <label class="chip" title="在图底标注水平比例尺、垂直比例尺与垂直夸张倍数"><input type="checkbox" id="showScaleText" ${c.show.scaleText ? "checked" : ""}/>比例尺注记</label>
         <label class="chip" title="在距离轴下方叠加沿断面线真实采样的土壤图斑色带，便于对照核查与调界"><input type="checkbox" id="showSoilStrip" ${c.show.soilStrip ? "checked" : ""}/>真实土壤带</label>
       </div>
@@ -1197,7 +1294,18 @@ function buildSidebar() {
       const rng = (id, label, min, max, step, val, unit = "") =>
         `<div class="row"><label>${label}</label><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"/><input type="number" class="lay-num" id="${id}N" min="${min}" max="${max}" step="${step}" value="${val}"/><span class="mini lay-unit">${unit}</span></div>`;
       const bandAuto = bandAutoOf(L), bandVal = bandAuto ? autoTerrBandH(L.terrainH) : (L.terrBandH || 0);   // 自动时数值框显示自动取值（约地形区高度的 3%）
-      return `<div class="row" title="居中显示在图幅顶部的正式图名（留空不显示）"><label>图幅主标题</label><input type="text" id="layFigTitle" class="fill" value="${esc(L.figTitle || "")}" placeholder="留空不显示"/></div>` +
+      const curTh = THEME_PALETTES[L.theme] ? L.theme : "report";
+      const curTs = L.tableStyle || "boxed";
+      return `<div class="mini" style="margin:0 0 3px;color:var(--text3)">出版主题预设（一键切换，不改数据与点位）</div>` +
+        `<div class="theme-seg" id="themeSeg">` +
+        [["report", "报告附图"], ["journal", "学术期刊"], ["geology", "地质构造"]]
+          .map(([k, n]) => `<button type="button" class="theme-btn${curTh === k ? " on" : ""}" data-theme="${k}">${n}</button>`).join("") +
+        `</div>` +
+        `<div class="row" title="出版表格样式：闭口全框适合报告附图；期刊三线极简通透；经典简洁为左侧悬空标题"><label>表格样式</label><select id="layTableStyle" class="fill">` +
+        [["boxed", "闭口全框（报告标准）"], ["journal", "期刊三线（精简高雅）"], ["classic", "经典简洁"]]
+          .map(([v, n]) => `<option value="${v}" ${curTs === v ? "selected" : ""}>${n}</option>`).join("") +
+        `</select></div>` +
+        `<div class="row" title="居中显示在图幅顶部的正式图名（留空不显示）"><label>图幅主标题</label><input type="text" id="layFigTitle" class="fill" value="${esc(L.figTitle || "")}" placeholder="留空不显示"/></div>` +
         `<div class="row" title="开启「端点方位」时左右端显示的代号，留空自动用 A / A'"><label>端点代号</label><input type="text" id="layEndLeft" value="${esc(L.endLeft || "")}" placeholder="A" style="width:58px"/><span class="mini">–</span><input type="text" id="layEndRight" value="${esc(L.endRight || "")}" placeholder="A'" style="width:58px"/></div>` +
         rng("layTerrainH", "地形区高度", 240, 900, 10, L.terrainH || 440, "px") +
         rng("layTopPad", "顶部留白", 1.05, 3.0, 0.05, L.topPad || 1.22) +
@@ -1238,7 +1346,7 @@ function buildSidebar() {
         <div class="row" title="图面字体族">
           <label>字体</label>
           <select id="layFontFam" class="fill">
-            ${[["", "跟随界面"], ["SimSun, serif", "宋体"], ["SimHei, sans-serif", "黑体"], ["KaiTi, serif", "楷体"], ["FangSong, serif", "仿宋"], ["'Microsoft YaHei', sans-serif", "微软雅黑"], ["DengXian, sans-serif", "等线"], ["Arial, sans-serif", "Arial"], ["'Times New Roman', serif", "Times New Roman"]]
+            ${[["", "跟随界面"], ["'Times New Roman', SimSun, serif", "学术混排 (Times+宋体)"], ["SimSun, serif", "宋体"], ["SimHei, sans-serif", "黑体"], ["KaiTi, serif", "楷体"], ["FangSong, serif", "仿宋"], ["'Microsoft YaHei', sans-serif", "微软雅黑"], ["DengXian, sans-serif", "等线"], ["Arial, sans-serif", "Arial"], ["'Times New Roman', serif", "Times New Roman"]]
               .map(([v, n]) => `<option value="${v}" ${(L.fontFamily || "") === v ? "selected" : ""}>${n}</option>`).join("")}
           </select>
         </div>
@@ -1768,8 +1876,12 @@ function wireSidebar() {
   const bindShow = (id, key, rebuild = false) => { const el2 = $(id); if (el2) el2.onchange = e => { c.show[key] = e.target.checked; if (rebuild) buildSidebar(); if (S.result) renderFigure(S.result); }; };
   bindShow("showNames", "names"); bindShow("showElev", "elev");
   bindShow("showZones", "zones"); bindShow("showCompass", "compass"); bindShow("showAxis", "axis"); bindShow("showElevAxis", "elevAxis");
-  bindShow("showSegGuides", "segGuides"); bindShow("showEndTags", "endTags"); bindShow("showScaleText", "scaleText");
+  bindShow("showElevAxisRight", "elevAxisRight");
+  bindShow("showSegGuides", "segGuides"); bindShow("showEndTags", "endTags"); bindShow("showScaleBar", "scaleBar"); bindShow("showScaleText", "scaleText");
   bindShow("showSoilStrip", "soilStrip", true); bindShow("showSoilStripExport", "soilStripExport");
+  document.querySelectorAll("#themeSeg .theme-btn").forEach(b => b.onclick = () => applyThemePreset(b.dataset.theme));
+  const tsSel = $("layTableStyle");
+  if (tsSel) tsSel.onchange = () => { c.layout.tableStyle = tsSel.value; if (S.result) renderFigure(S.result); };
   const bindLayText = (id, key) => { const el2 = $(id); if (el2) el2.oninput = () => { c.layout[key] = el2.value; if (S.result) renderFigure(S.result); }; };
   bindLayText("layFigTitle", "figTitle"); bindLayText("layEndLeft", "endLeft"); bindLayText("layEndRight", "endRight");
   // 版式
@@ -1855,7 +1967,7 @@ function wireSidebar() {
   if (clSel) clSel.onchange = () => applyColorLevel(clSel.value);
   const layReset = $("btnLayReset");
   if (layReset) layReset.onclick = () => {
-    c.layout = { figW: 0, terrainH: 440, topPad: 1.22, stripH: 40, rowH: 52, fontScale: 1, fontScaleScope: "all", terrStyle: "soil", terrBandH: 0, terrBandAuto: true, terrLine: "color", terrLineColor: "#2f2b27", fontFamily: "", fontScope: "all", terr1: "#b0a99f", terr2: "#ccc7be", terr3: "#e5e2db", figTitle: "", endLeft: "", endRight: "" };
+    c.layout = defaultLayoutCfg();
     buildSidebar();
     if (S.result) renderFigure(S.result);
     log("版式已恢复默认");
@@ -1869,7 +1981,7 @@ function wireSidebar() {
   };
   const elemsReset = $("btnElemsReset");
   if (elemsReset) elemsReset.onclick = () => {
-    c.show = { names: true, elev: true, zones: true, compass: true, axis: true, elevAxis: true, segGuides: false, endTags: true, scaleText: true, soilStrip: false, soilStripExport: false };
+    c.show = defaultShowCfg();
     c.rows = [
       { key: "code", label: "土种编号", on: true, band: true },
       { key: "tz", label: "三普土种", on: true, band: true },
@@ -2368,10 +2480,10 @@ const LITH = {
   loess:        { name: "黄土", tint: "#f2e0b4", w: 8, h: 8,       body: "M2 0V8M6 0V8" },
   redclay:      { name: "红土", tint: "#ebc8b0", w: 10, h: 10,     body: "M2.5 0V4M7.5 1.5V6.5M2.5 6.5V10" },
   clay:         { name: "粘土", tint: "#dcd4c6", w: 10, h: 10,     body: "M2.5 1.5V4.2M7.5 2.5V6M4.5 7V9.8" },
-  /* ---- 制图约定：未详 / 不确定岩层（下伏或深部岩性未知时使用；不随倾角旋转，留白疏朗） ---- */
-  unknown:      { name: "未详岩层", tint: "#f2f0eb", w: 22, h: 16, noDip: true, softLine: true, fs: 6.2,
-                  body: "M1.5 4H5.2M13.2 4H16.8M7.5 12H11.2M18.8 12H22M0 12H0.5",
-                  txt: [[9.2, 6.4, "?"], [20.2, 14.4, "?"]] },
+  /* ---- 制图约定：未详 / 不确定岩层（下伏或深部岩性未知时使用；不随倾角旋转，留白疏朗通透） ---- */
+  unknown:      { name: "未详岩层", tint: "#f5f3ee", w: 38, h: 28, noDip: true, softLine: true, fs: 6.4,
+                  body: "M3 7H9.5M22 7H27.5M12 21H18.5M31 21H36.5",
+                  txt: [[15.5, 9.6, "?"], [33.5, 23.6, "?"]] },
 };
 /* 符号库分组（下拉框与图例顺序） */
 const LITH_GROUPS = [
@@ -2450,26 +2562,84 @@ function lithSelectHtml(id, cur) {
   return `<select id="${id}"><option value="none"${!isUnk && !isKnown ? " selected" : ""}>空白（默认）</option>`
     + `<option value="unknown"${isUnk ? " selected" : ""}>未详岩层（不确定）</option>${lithOptionsHtml(isKnown ? cur : "")}</select>`;
 }
-/* 花纹单元 → <pattern>（岩层填充与图例共用）。strong：图例里墨色实一些 */
-function lithPatternEl(p, id, scale, dip, strong) {
+/* 花纹单元 → <pattern>（岩层填充与图例共用）。strong：图例里墨色实一些；opOverride：按主题与表层/下伏景深控制墨色透明度 */
+function lithPatternEl(p, id, scale, dip, strong, opOverride) {
   const s = scale || 1;
   const effDip = p.noDip ? 0 : dip;
   const pat = el("pattern", { id, patternUnits: "userSpaceOnUse", width: +(p.w * s).toFixed(3), height: +(p.h * s).toFixed(3) });
   const tf = ((s !== 1 ? `scale(${s}) ` : "") + (effDip ? `rotate(${effDip})` : "")).trim();
   if (tf) pat.setAttribute("patternTransform", tf);
-  const op = strong ? 1 : 0.78;
-  const lineOp = p.softLine ? (strong ? 0.62 : 0.42) : op;
-  const txtOp = p.softLine ? (strong ? 0.88 : 0.68) : (strong ? 1 : 0.9);
-  const line = { fill: "none", stroke: LITH_INK, "stroke-width": strong ? 0.6 : 0.55, "stroke-linecap": "round", opacity: lineOp };
+  const op = strong ? 0.96 : (opOverride != null ? opOverride : 0.66);
+  const lineOp = p.softLine ? (strong ? 0.48 : 0.24) : op;
+  const txtOp = p.softLine ? (strong ? 0.72 : 0.36) : (strong ? 0.98 : Math.min(0.88, op + 0.14));
+  const line = { fill: "none", stroke: LITH_INK, "stroke-width": strong ? 0.6 : 0.52, "stroke-linecap": "round", opacity: lineOp };
   const ink = { fill: LITH_INK, opacity: op };
   if (p.body) pat.appendChild(el("path", Object.assign({ d: p.body }, line)));
-  if (p.thick) pat.appendChild(el("path", Object.assign({ d: p.thick }, line, { "stroke-width": 2.4 })));
+  if (p.thick) pat.appendChild(el("path", Object.assign({ d: p.thick }, line, { "stroke-width": 2.3 })));
   (p.dots || []).forEach(q => pat.appendChild(el("circle", Object.assign({ cx: q[0], cy: q[1], r: q[2] }, ink))));
   (p.circ || []).forEach(q => pat.appendChild(el("circle", Object.assign({ cx: q[0], cy: q[1], r: q[2] }, line))));
   (p.ell || []).forEach(q => pat.appendChild(el("ellipse", Object.assign({ cx: q[0], cy: q[1], rx: q[2], ry: q[3], transform: `rotate(${q[4]} ${q[0]} ${q[1]})` }, line))));
   (p.triF || []).forEach(q => pat.appendChild(el("path", Object.assign({ d: "M" + triPath(q[0], q[1], q[2], q[3]) + " Z" }, ink))));
   (p.txt || []).forEach(q => pat.appendChild(el("text", Object.assign({ x: q[0], y: q[1], "font-size": p.fs || 5.8, "font-weight": 700, "text-anchor": "middle", "font-family": LITH_FONT }, ink, { opacity: txtOp }), q[2])));
   return pat;
+}
+/* 土壤发生层微纹理 <pattern>（剖面构型行用）：按发生层前缀叠极淡结构纹饰，增强土壤发生学可读性 */
+function horizonPatternId(defs, layerName, bgHex) {
+  const ch = String(layerName || "").charAt(0).toUpperCase();
+  const kind = (ch === "O" || ch === "A") ? "humus"
+    : (ch === "B" || ch === "W" || ch === "P") ? "prism"
+    : ch === "E" ? "eluv"
+    : (ch === "G" || ch === "H") ? "gley"
+    : ch === "R" ? "rock" : "parent";
+  const ink = contrast(bgHex || "#cccccc") === "#ffffff" ? "#ffffff" : "#2b241d";
+  const id = `hz-${kind}-${ink === "#ffffff" ? "l" : "d"}`;
+  if (document.getElementById(id)) return id;
+  const pat = el("pattern", { id, patternUnits: "userSpaceOnUse", width: 10, height: 10 });
+  const op = ink === "#ffffff" ? 0.28 : 0.24;
+  if (kind === "humus") {
+    [[2, 2.5, 0.7], [6.5, 2, 0.55], [4.5, 6.2, 0.65], [8.5, 7.8, 0.6], [1.5, 8.2, 0.5]].forEach(([cx, cy, r]) =>
+      pat.appendChild(el("circle", { cx, cy, r, fill: ink, opacity: op })));
+  } else if (kind === "prism") {
+    pat.appendChild(el("path", { d: "M2.5 1V4.5 M7.5 4V8.5 M5 6.5V9.5", fill: "none", stroke: ink, "stroke-width": 0.65, "stroke-linecap": "round", opacity: op }));
+  } else if (kind === "eluv") {
+    pat.appendChild(el("path", { d: "M1.5 3.5L3.5 1.5 M6.5 8.5L8.5 6.5", fill: "none", stroke: ink, "stroke-width": 0.55, opacity: op }));
+  } else if (kind === "gley") {
+    pat.appendChild(el("path", { d: "M0 3.5Q2.5 2 5 3.5T10 3.5 M0 8Q2.5 6.5 5 8T10 8", fill: "none", stroke: ink, "stroke-width": 0.6, opacity: op }));
+  } else if (kind === "rock") {
+    pat.appendChild(el("path", { d: "M0 5H10 M3 0V5 M8 5V10", fill: "none", stroke: ink, "stroke-width": 0.6, opacity: op + 0.06 }));
+  } else {
+    pat.appendChild(el("path", { d: "M2 2.5L4 1.8L3.4 3.8Z M6.8 6.5L8.8 5.8L8.2 7.8Z", fill: "none", stroke: ink, "stroke-width": 0.55, opacity: op }));
+  }
+  defs.appendChild(pat);
+  return id;
+}
+/* 表层土壤带等厚法向混合偏移：避免陡坡处被压成发丝细，同时单调整理防止深 V 谷底自交翻折 */
+function offsetTerrainDown(ptsPx, D, capY, xMin, xMax) {
+  const n = ptsPx.length;
+  if (!n) return [];
+  const raw = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const p0 = ptsPx[Math.max(0, i - 1)], p1 = ptsPx[Math.min(n - 1, i + 1)];
+    const dx = p1[0] - p0[0], dy = p1[1] - p0[1];
+    const len = Math.hypot(dx, dy) || 1;
+    // dx >= 0 时 (-dy/len, dx/len) 为向下法向量（SVG y 轴朝下）
+    const nx = -dy / len, ny = Math.max(0, dx / len);
+    const ox = nx * D * 0.62;
+    const oy = Math.max(ny, 0.52) * D;
+    const bx = Math.min(Math.max(ptsPx[i][0] + ox, xMin), xMax);
+    const by = Math.min(ptsPx[i][1] + oy, capY);
+    raw[i] = [bx, by];
+  }
+  // 保持首尾与段界对齐并保证 x 单调不倒退（彻底杜绝尖谷自交蝴蝶结）
+  raw[0][0] = ptsPx[0][0];
+  raw[n - 1][0] = ptsPx[n - 1][0];
+  for (let i = 1; i < n; i++) {
+    if (raw[i][0] < raw[i - 1][0]) raw[i][0] = raw[i - 1][0];
+  }
+  for (let i = n - 2; i >= 0; i--) {
+    if (raw[i][0] > raw[i + 1][0]) raw[i][0] = raw[i + 1][0];
+  }
+  return raw;
 }
 const DECO = { pick: false };   // 「在图上拖选沟谷」模式
 const RIVER_FONT = '"KaiTi", "STKaiti", "楷体", "Microsoft YaHei UI", sans-serif';   // 水系名称：地图惯用的蓝色斜体楷体
@@ -2506,11 +2676,16 @@ function decoTerrain(G) {
   };
   return T;
 }
-/* 把函数曲线按步长采样成折线顶点 */
-function decoLine(f, xa, xb, step) {
-  const n = Math.max(2, Math.ceil(Math.abs(xb - xa) / (step || 6)) + 1), out = [];
-  for (let k = 0; k < n; k++) { const x = xa + (xb - xa) * k / (n - 1); out.push([x, f(x)]); }
-  return out;
+/* 把函数曲线按步长采样成折线顶点（支持插入断层加密点使错断阶跃锐利） */
+function decoLine(f, xa, xb, step, extraXs) {
+  const n = Math.max(2, Math.ceil(Math.abs(xb - xa) / (step || 6)) + 1), xs = [];
+  for (let k = 0; k < n; k++) xs.push(xa + (xb - xa) * k / (n - 1));
+  if (Array.isArray(extraXs) && extraXs.length) {
+    const lo = Math.min(xa, xb), hi = Math.max(xa, xb), asc = xb >= xa;
+    extraXs.forEach(x => { if (x > lo + 0.2 && x < hi - 0.2) xs.push(x); });
+    xs.sort((a, b) => asc ? a - b : b - a);
+  }
+  return xs.map(x => [x, f(x)]);
 }
 
 /* 装饰设置的默认值（侧栏重建与渲染前都会兜底，旧项目缺这些字段时回到默认） */
@@ -2591,18 +2766,55 @@ function decoPlan(c, res, B, segs, axesW) {
   return P;
 }
 
-/* 岩性花纹填充 + 岩层界线（anchor 给定时插在它之前：表层色带之下） */
-function renderLith(svg, defs, P, G, anchor) {
-  const d = G.c.deco, baseY = G.baseY, topOff = G.topOff;
+/* 岩性花纹填充 + 岩层界线 + 断层错断联动（targetG 为语义图层容器） */
+function renderLith(svg, defs, P, G, targetG) {
+  const d = G.c.deco, baseY = G.baseY, topOff = G.topOff, th = G.th || themeOf(G.c.layout);
   const T = decoTerrain(G), sx = T.sx, sy = T.sy, sySm = T.sySm;
   const H = baseY - G.topY, F = v => (+v).toFixed(2);
-  /* 岩层顶界（土层以下时 = 土层带底界）：大起伏跟随地形，小起伏取平滑曲线（最多抬高原界线的 15%），界面不呈锯齿；不越过基线 */
+  /* 岩层顶界（土层以下时 = 土层带底界）：大起伏跟随地形，小起伏取平滑曲线，界面不呈锯齿；不越过基线 */
   const cap = y => Math.min(y, baseY - 0.6);
-  const topYAt = (y, ys) => cap(topOff > 0 ? Math.max(y + topOff * 0.78, Math.min(y, ys) + topOff - 3) : y);
+  const topYAt = (y, ys) => cap(topOff > 0 ? Math.max(y + topOff * 0.78, Math.min(y, ys) + topOff - 2) : y);
   const yTop = (x) => topYAt(T.at(sy, x), T.at(sySm, x));
   const smTop = (x) => topYAt(T.at(sySm, x), T.at(sySm, x));
-  /* 表层岩层底界：平滑地形面 + 厚度（大起伏跟地形），厚度不到 100% 时不填到底；其下为下伏岩层或不填充 */
-  const yBase = (x) => { const t = yTop(x); return Math.min(Math.max(smTop(x) + H * P.topT, t + 6), baseY - 0.3); };
+  /* 断层错断位移：仅错断母岩底界与下伏岩层界线，绝不改变地表真实 DEM 与表层土带 */
+  const activeFaults = P.faults ? (d.faults || []).map(ft => {
+    const km = Math.max(0, Math.min(G.res.total_km, +ft.km || 0));
+    const tx = G.xpx(km), ty = T.at(sy, tx);
+    const deg = Math.max(-55, Math.min(55, +ft.dip || 22));
+    const kt = Math.tan(deg * Math.PI / 180);
+    const throwPx = (ft.throw != null && isFinite(+ft.throw)) ? +ft.throw : Math.min(24, Math.max(8, H * 0.055));
+    const signed = (ft.kind === "reverse" ? -1 : 1) * throwPx;
+    return { tx, ty, deg, kt, hangRight: deg >= 0, signed };
+  }) : [];
+  const faultShiftAt = (x, yRef) => {
+    if (!activeFaults.length) return 0;
+    let sh = 0;
+    for (const f of activeFaults) {
+      const xf = f.tx + Math.max(0, yRef - f.ty) * f.kt;
+      const w = f.hangRight
+        ? Math.max(0, Math.min(1, (x - (xf - 1.2)) / 2.4))
+        : Math.max(0, Math.min(1, ((xf + 1.2) - x) / 2.4));
+      sh += f.signed * w;
+    }
+    return sh;
+  };
+  const faultExtraXs = (yFn) => {
+    if (!activeFaults.length) return null;
+    const out = [];
+    for (const f of activeFaults) {
+      let xf = f.tx;
+      for (let it = 0; it < 2; it++) xf = f.tx + Math.max(0, yFn(xf) - f.ty) * f.kt;
+      out.push(xf - 1.4, xf + 1.4);
+    }
+    return out;
+  };
+  /* 表层岩层底界：平滑地形面 + 厚度 + 断层错断位移，钳制在表土底界与底基线之间 */
+  const yBaseRaw = (x) => smTop(x) + H * P.topT;
+  const yBase = (x) => {
+    const t = yTop(x), r0 = yBaseRaw(x);
+    return Math.min(Math.max(r0 + faultShiftAt(x, r0), t + 6), baseY - 0.3);
+  };
+  const baseExtras = faultExtraXs(yBaseRaw);
   const xLo = G.xpx(-G.ext), xHi = G.xpx(G.res.total_km + G.ext);
   const topPts = (xa, xb) => {                                    // 岩层顶界在 [xa, xb] 内的折线
     const out = [[xa, yTop(xa)]];
@@ -2629,53 +2841,60 @@ function renderLith(svg, defs, P, G, anchor) {
     let p = `M ${F(xa)} ${F(yBase(xa))} ` + (L ? sideUp(L) : `L ${F(xa)} ${F(yTop(xa))}`);
     topPts(xl, xr).forEach(q => { p += ` L ${F(q[0])} ${F(q[1])}`; });
     p += " " + (R ? sideDown(R) : `L ${F(xb)} ${F(yBase(xb))}`);
-    decoLine(yBase, xb, xa).forEach(q => { p += ` L ${F(q[0])} ${F(q[1])}`; });
+    decoLine(yBase, xb, xa, 6, baseExtras).forEach(q => { p += ` L ${F(q[0])} ${F(q[1])}`; });
     return p + " Z";
   };
-  const patId = (key, dip) => {
+  const patId = (key, dip, isUnder) => {
     const effDip = LITH[key] && LITH[key].noDip ? 0 : dip;
-    const s = +d.lithScale || 1, id = "lith-" + key + (effDip ? "-" + effDip.toFixed(1).replace(".", "_").replace("-", "m") : "") + (s !== 1 ? "-s" + s : "");
-    if (!document.getElementById(id)) defs.appendChild(lithPatternEl(LITH[key], id, s, effDip, false));
+    const s = +d.lithScale || 1;
+    const op = isUnder ? th.underOp : th.lithOp;
+    const id = "lith-" + key + (effDip ? "-" + effDip.toFixed(1).replace(".", "_").replace("-", "m") : "") + (s !== 1 ? "-s" + s : "") + (isUnder ? "-u" : "");
+    if (!document.getElementById(id)) defs.appendChild(lithPatternEl(LITH[key], id, s, effDip, false, op));
     return id;
   };
-  const put = node => (anchor ? anchor.parentNode.insertBefore(node, anchor) : svg.appendChild(node));
-  const fill = (path, gid, col, key, dip) => {                    // 一层岩体：底色（上浅下深）+ 花纹
+  const host = targetG || svg;
+  const put = node => host.appendChild(node);
+  const fill = (path, gid, col, key, dip, isUnder) => {           // 一层岩体：底色（上浅下深）+ 花纹
     if (d.lithTint !== false) {
       if (!document.getElementById(gid)) {
         const gr = el("linearGradient", { id: gid, x1: 0, y1: 0, x2: 0, y2: 1 });
         gr.appendChild(el("stop", { offset: "0%", "stop-color": col }));
-        gr.appendChild(el("stop", { offset: "100%", "stop-color": tintShift(col, -0.09) }));
+        gr.appendChild(el("stop", { offset: "100%", "stop-color": tintShift(col, isUnder ? -0.04 : -0.08) }));
         defs.appendChild(gr);
       }
       put(el("path", { d: path, fill: `url(#${gid})`, stroke: "none" }));
     }
-    if (key) put(el("path", { d: path, fill: `url(#${patId(key, dip)})`, stroke: "none" }));
+    if (key) put(el("path", { d: path, fill: `url(#${patId(key, dip, isUnder)})`, stroke: "none" }));
   };
   const showContacts = d.lithLines !== false, showBases = d.lithBases !== false, baseLinePaths = [];
-  /* 下伏岩层：底界随大起伏平行于表层底界；最下一层到基线 */
-  let lowerTop = yBase;
+  /* 下伏岩层：底界随大起伏平行于表层底界并受断层错断；最下一层到基线 */
+  let lowerTop = yBase, lowerTopExtras = baseExtras;
   P.under.forEach((u, k) => {
-    const last = k === P.under.length - 1, prevTop = lowerTop;    // prevTop 按值捕获：lowerTop 随后会被改写，闭包里不能直接引用它
-    let yLow;
+    const last = k === P.under.length - 1, prevTop = lowerTop, prevEx = lowerTopExtras;
+    let yLow, lowEx = null;
     if (last) yLow = () => baseY - 0.3;
-    else yLow = x => Math.min(Math.max(smTop(x) + H * (P.topT + u.t), prevTop(x) + 4), baseY - 0.3);
+    else {
+      const yLowRaw = x => smTop(x) + H * (P.topT + u.t);
+      yLow = x => { const r0 = yLowRaw(x); return Math.min(Math.max(r0 + faultShiftAt(x, r0), prevTop(x) + 4), baseY - 0.3); };
+      lowEx = faultExtraXs(yLowRaw);
+    }
     let p = `M ${F(xLo)} ${F(yLow(xLo))} L ${F(xLo)} ${F(prevTop(xLo))}`;
-    decoLine(prevTop, xLo, xHi).slice(1).forEach(q => { p += ` L ${F(q[0])} ${F(q[1])}`; });
-    decoLine(yLow, xHi, xLo).forEach(q => { p += ` L ${F(q[0])} ${F(q[1])}`; });
-    fill(p + " Z", "lithU" + k, LITH[u.key].tint, u.key, P.dipU);
-    if (!last && showBases) baseLinePaths.push(toD(decoLine(yLow, xLo, xHi)));
-    lowerTop = yLow;
+    decoLine(prevTop, xLo, xHi, 6, prevEx).slice(1).forEach(q => { p += ` L ${F(q[0])} ${F(q[1])}`; });
+    decoLine(yLow, xHi, xLo, 6, lowEx).forEach(q => { p += ` L ${F(q[0])} ${F(q[1])}`; });
+    fill(p + " Z", "lithU" + k, LITH[u.key].tint, u.key, P.dipU, true);
+    if (!last && showBases) baseLinePaths.push(toD(decoLine(yLow, xLo, xHi, 6, lowEx)));
+    lowerTop = yLow; lowerTopExtras = lowEx;
   });
   /* 表层岩层（按母岩母质分段） */
-  P.units.forEach((u, i) => fill(unitPath(i), "lithT" + i, u.tint, u.key, u.dip));
+  P.units.forEach((u, i) => fill(unitPath(i), "lithT" + i, u.tint, u.key, u.dip, false));
   if (showBases) {                                                  // 层底界线：土层底界、各岩层的底界（细、淡）
     if (topOff > 0) baseLinePaths.push(toD(topPts(sx[0], sx[sx.length - 1])));
-    baseLinePaths.push(toD(decoLine(yBase, xLo, xHi)));
-    baseLinePaths.forEach(dd => put(el("path", { d: dd, fill: "none", stroke: "#6a5b4d", "stroke-width": 0.7, "stroke-linecap": "round", "stroke-linejoin": "round", opacity: 0.6 })));
+    baseLinePaths.push(toD(decoLine(yBase, xLo, xHi, 6, baseExtras)));
+    baseLinePaths.forEach(dd => put(el("path", { d: dd, fill: "none", stroke: "#6a5b4d", "stroke-width": 0.7, "stroke-linecap": "round", "stroke-linejoin": "round", opacity: 0.58 })));
   }
   if (showContacts) bd.forEach((b, k) => {                          // 段间界线：按断面点推断的分界，用细虚线 + 拖动热区
     const dd = `M ${F(b.tx)} ${F(b.ty)} ` + sideDown(b);
-    put(el("path", { d: dd, fill: "none", stroke: "#4b4038", "stroke-width": 0.9, "stroke-linecap": "round", "stroke-dasharray": "7 3", opacity: 0.9 }));
+    put(el("path", { d: dd, fill: "none", stroke: "#4b4038", "stroke-width": 0.9, "stroke-linecap": "round", "stroke-dasharray": "7 3", opacity: 0.88 }));
     put(el("path", { d: dd, fill: "none", stroke: "rgba(0,0,0,0)", "stroke-width": 16, "data-drag": "bnd", "data-i": k + 1, "data-ui": "1", "pointer-events": "stroke", style: "cursor:ew-resize" }));
   });
   P.geo = { bounds: bd.map(b => ({ tx: b.tx, ty: b.ty, ey: b.ey })), baseY };
@@ -2741,21 +2960,101 @@ function waterBasinGeom(xs, top, minDepth = 3.5) {
   return { yW, bodies, surfaces, xL, xR, maxD, flatMode };
 }
 
-/* 河流符号：与水库/湖泊统一水平水面绘制，贴合沟谷地形曲线自然收尖，无两端垂直线 */
-function renderRivers(svg, P, G) {
+/* 全局统一标注避让引擎（v0.0.14）：方向指针 / 高程胶囊 / 地名 / 山峰 / 河流 / 水库 / 断层共享同一碰撞账本 */
+function createPlacer(left, right, topY, terrainH, terrY, kmOf) {
+  const boxes = [], waterSpans = [], faultXs = [], peakXs = [];
+  const addBox = (x1, y1, x2, y2, tag = "", pad = 2) => {
+    boxes.push({ x1: x1 - pad, y1: y1 - pad, x2: x2 + pad, y2: y2 + pad, tag });
+  };
+  const clashes = (r) => boxes.some(b => r.x1 < b.x2 && r.x2 > b.x1 && r.y1 < b.y2 && r.y2 > b.y1);
+  const clearOfTerrain = (r, margin = 2.5) => {
+    let minY = 1e9;
+    for (let s = 0; s <= 4; s++) {
+      const yy = terrY(kmOf(r.x1 + (r.x2 - r.x1) * s / 4));
+      if (yy < minY) minY = yy;
+    }
+    return r.y2 <= minY - margin;
+  };
+  const inFrame = (r) => r.x1 >= left + 3 && r.x2 <= right - 3 && r.y1 >= topY + 2 && r.y2 <= topY + terrainH - 4;
+  return { boxes, waterSpans, faultXs, peakXs, addBox, clashes, clearOfTerrain, inFrame };
+}
+/* 高对比度可读色映射：明黄/浅橙等高亮度土类色在白底上自动压深至 WCAG AA 可读墨色（保持原色相） */
+function readableZoneColor(hex) {
+  const h = String(hex || "#666666").replace("#", "");
+  if (h.length !== 6) return "#4a443e";
+  const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  if (lum <= 148) return "#" + h;
+  const k = 104 / Math.max(lum, 1);
+  const c = v => Math.max(0, Math.min(255, Math.round(v * k))).toString(16).padStart(2, "0");
+  return "#" + c(r) + c(g) + c(b);
+}
+/* 估算中英文混排文字宽度（px） */
+function estTextW(s, fs = 12) {
+  let w = 0;
+  for (const ch of String(s || "")) w += ch.charCodeAt(0) > 127 ? fs * 1.02 : fs * 0.58;
+  return w;
+}
+/* 出版级图形比例尺条 + 垂直夸张倍数 + 可选名义比例尺文字（单行紧凑排版） */
+function renderScaleBar(host, xLeft, xRight, yBase, spanKm, axesW, ve, showBar, showText, th) {
+  const F = v => (+v).toFixed(2);
+  let sTxt = "";
+  if (showText) {
+    const niceS = v => {
+      if (!(v > 0)) return 1000;
+      const p = Math.pow(10, Math.floor(Math.log10(v)) - 1);
+      return Math.max(100, Math.round(v / p) * p);
+    };
+    const physW_m = axesW / 37.795 * 0.01;
+    const hDen = niceS((spanKm * 1000) / Math.max(physW_m, 1e-3));
+    const vDen = niceS(hDen / Math.max(ve, 1));
+    sTxt = `水平比例尺 ≈ 1:${hDen.toLocaleString()}   ·   垂直比例尺 ≈ 1:${vDen.toLocaleString()}（垂直夸张 ${ve}×）`;
+  }
+  if (!showBar) {
+    if (sTxt) host.appendChild(el("text", { x: (xLeft + xRight) / 2, y: yBase + 4, "font-size": 12, fill: th.subInk, "text-anchor": "middle" }, sTxt));
+    return;
+  }
+  const ppk = axesW / Math.max(spanKm, 1e-6);
+  const candKm = [0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 4, 5, 10, 20, 25, 40, 50, 100, 200];
+  const targetPx = Math.max(84, Math.min(200, axesW * 0.145));
+  let barKm = candKm[0], bestErr = Infinity;
+  for (const ck of candKm) {
+    const err = Math.abs(ck * ppk - targetPx);
+    if (err < bestErr) { bestErr = err; barKm = ck; }
+  }
+  const barPx = barKm * ppk;
+  const useM = barKm < 1;
+  const endLbl = useM ? `${Math.round(barKm * 1000)} m` : `${barKm} km`;
+  const midLbl = useM ? `${Math.round(barKm * 500)}` : (Number.isInteger(barKm / 2) ? String(barKm / 2) : (barKm / 2).toFixed(1));
+  const veLbl = `VE ×${ve}`;
+  const totalBarBlockW = barPx + 24 + estTextW(endLbl, 10.5) + (showText ? 0 : 18 + estTextW(veLbl, 11.5));
+  const bx = showText ? (xLeft + 2) : ((xLeft + xRight) / 2 - totalBarBlockW / 2);
+  const by = yBase - 4, bh = 5.2, segsN = 4, sw = barPx / segsN;
+  for (let i = 0; i < segsN; i++) {
+    host.appendChild(el("rect", {
+      x: F(bx + i * sw), y: F(by), width: F(sw), height: F(bh),
+      fill: i % 2 === 0 ? th.frame : "#ffffff", stroke: th.frame, "stroke-width": 0.85,
+    }));
+  }
+  host.appendChild(el("text", { x: F(bx), y: F(by + bh + 11), "font-size": 10.5, fill: th.subInk, "text-anchor": "start" }, "0"));
+  host.appendChild(el("text", { x: F(bx + barPx / 2), y: F(by + bh + 11), "font-size": 10.5, fill: th.subInk, "text-anchor": "middle" }, midLbl));
+  host.appendChild(el("text", { x: F(bx + barPx), y: F(by + bh + 11), "font-size": 10.5, fill: th.subInk, "text-anchor": "middle" }, endLbl));
+  if (showText) {
+    host.appendChild(el("text", { x: F(xRight), y: F(yBase + 4), "font-size": 11.8, fill: th.subInk, "text-anchor": "end" }, sTxt));
+  } else {
+    host.appendChild(el("text", { x: F(bx + barPx + 22 + estTextW(endLbl, 10.5) * 0.5), y: F(by + bh + 1), "font-size": 11.5, "font-weight": 600, fill: th.ink, "text-anchor": "start" }, veLbl));
+  }
+}
+
+/* 河流符号：与水库/湖泊统一水平水面绘制，贴合沟谷地形曲线自然收尖，无两端垂直线；标注接入全局 PLACER */
+function renderRivers(svg, P, G, targetG) {
   const d = G.c.deco, totalKm = G.res.total_km, defs = svg.querySelector("defs");
   const T = decoTerrain(G), yAt = (x) => T.at(T.sy, x);
   const F = v => (+v).toFixed(2);
   const raw = G.res.stations;
   const elevAt = km => { let lo = 0, hi = raw.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; raw[m][0] <= km ? lo = m : hi = m; } const t = (km - raw[lo][0]) / Math.max(raw[hi][0] - raw[lo][0], 1e-9); return raw[lo][1] + t * (raw[hi][1] - raw[lo][1]); };
   const g = el("g", { class: "deco-rivers" });
-  const placed = [];
-  (G.res.points || []).forEach(p => {
-    if ((S.table || []).some(r => String(r.no) === String(p.no) && r.lbl === false)) return;
-    const x = G.xpx(p.ch_km), y = yAt(x), hw = String(p.name || "").length * 8.6 + 6;
-    placed.push({ x1: x - hw, x2: x + hw, y1: y - 36, y2: y - 12 });
-    if (G.c.show.elev !== false) placed.push({ x1: x - 20, x2: x + 20, y1: y + 3, y2: y + 21 });
-  });
+  const placer = G.placer;
   P.geo = P.geo || {};
   P.geo.rlbl = [];
   d.rivers.forEach((rv, i) => {
@@ -2767,6 +3066,7 @@ function renderRivers(svg, P, G) {
     const n = xs.length;
     const top = xs.map(yAt);
     const wb = waterBasinGeom(xs, top, big ? 5.2 : 3.2);
+    if (placer) placer.waterSpans.push([wb.xL, wb.xR, wb.yW]);
     const gid = "rivG" + i;
     if (!document.getElementById(gid)) {
       const gr = el("linearGradient", { id: gid, x1: 0, y1: 0, x2: 0, y2: 1 });
@@ -2778,7 +3078,7 @@ function renderRivers(svg, P, G) {
     wb.bodies.forEach(bd => g.appendChild(el("path", { d: bd, fill: `url(#${gid})`, stroke: "none", "stroke-linejoin": "round" })));
     g.appendChild(el("path", { d: wb.surfaces.join(" "), fill: "none", stroke: lineC, "stroke-width": lineW, "stroke-linecap": "round" }));
     if (wb.bodies.length) g.appendChild(el("path", { d: wb.bodies.join(" "), fill: "none", "data-drag": "riverMove", "data-i": i, "data-ui": "1", "pointer-events": "all", style: "cursor:grab" }));
-    if (big) {                                                      // 水平水面波纹
+    if (big) {
       let last = -1e9;
       for (let k = 2; k < n - 2; k++) {
         const dp = top[k] - wb.yW;
@@ -2789,51 +3089,51 @@ function renderRivers(svg, P, G) {
         g.appendChild(el("path", { d: "M-3.2 0q1.6 -1.6 3.2 0t3.2 0", fill: "none", stroke: "#ffffff", "stroke-width": 0.8, "stroke-linecap": "round", opacity: 0.85, transform: `translate(${F(mx)} ${F(myv)})` }));
       }
     }
-    /* 名称与水位：各自可开关；居中 / 左移 / 右移三个候选位置里取不压地形且离河流最近的；可在图上拖动 */
-    const cx0 = (wb.xL + wb.xR) / 2, fs = big ? 15 : 12.5, showName = d.riverName !== false && rv.name, showLv = d.riverLevel !== false;
-    const half = Math.max(showName ? String(rv.name).length * fs * 1.02 : 0, showLv ? 86 : 0) / 2 + 6;
-    const boxH = showName && showLv ? 32 : 17;
+    const cx0 = (wb.xL + wb.xR) / 2, fs = big ? 14.5 : 12.5, showName = d.riverName !== false && rv.name, showLv = d.riverLevel !== false;
+    const half = Math.max(showName ? estTextW(rv.name, fs) : 0, showLv ? 78 : 0) / 2 + 6;
+    const boxH = showName && showLv ? 31 : 17;
     const ySurf = wb.yW;
     let best = null;
-    for (const dx of [0, -(len / 2 + half + 10), len / 2 + half + 10]) {
+    for (const dx of [0, -(len / 2 + half + 10), len / 2 + half + 10, -(len / 2 + half + 38), len / 2 + half + 38]) {
       const lx = cx0 + dx;
       if (lx - half < G.left + 4 || lx + half > G.left + G.axesW - 4) continue;
       let ym = ySurf;
       for (let x = lx - half; x <= lx + half; x += 2) ym = Math.min(ym, yAt(x));
-      for (let lift = 0; lift <= 3; lift++) {
-        const box = { x1: lx - half, x2: lx + half, y1: ym - 5 - boxH, y2: ym - 1 };
-        if (!placed.some(b => box.x1 < b.x2 && box.x2 > b.x1 && box.y1 < b.y2 && box.y2 > b.y1)) {
+      for (let lift = 0; lift <= 4; lift++) {
+        const box = { x1: lx - half, x2: lx + half, y1: ym - 6 - boxH, y2: ym - 1 };
+        if (box.y1 < G.topY + 2) break;
+        if (!placer || !placer.clashes(box)) {
           if (!best || ym > best.ym) best = { x: lx, ym, box };
           break;
         }
-        ym -= boxH + 8;
+        ym -= boxH + 7;
       }
     }
-    best = best || { x: cx0, ym: ySurf };
-    if (!best.box) best.box = { x1: best.x - half, x2: best.x + half, y1: best.ym - 5 - boxH, y2: best.ym - 1 };
-    placed.push(best.box);
+    best = best || { x: cx0, ym: Math.max(G.topY + boxH + 8, ySurf) };
+    if (!best.box) best.box = { x1: best.x - half, x2: best.x + half, y1: best.ym - 6 - boxH, y2: best.ym - 1 };
     const lo = rv.lo || { dx: 0, dy: 0 }, lx = best.x + lo.dx, yb = best.ym - 5 + lo.dy;
+    if (placer && (showName || showLv)) placer.addBox(lx - half, yb - boxH + 2, lx + half, yb + 3, "river");
     P.geo.rlbl.push(best);
-    if (Math.abs(lx - cx0) > half) {
-      g.appendChild(el("line", { x1: F(lx), y1: F(yb + 3), x2: F(cx0), y2: F(wb.yW), stroke: "#6aa6dc", "stroke-width": 0.7, "stroke-dasharray": "2 2.4", opacity: 0.9 }));
+    if (Math.hypot(lx - cx0, yb - wb.yW) > Math.max(half, 26)) {
+      g.appendChild(el("line", { x1: F(lx), y1: F(yb + 3), x2: F(cx0), y2: F(wb.yW), stroke: "#6aa6dc", "stroke-width": 0.75, "stroke-dasharray": "2 2.4", opacity: 0.9 }));
     }
     if (showName || showLv) {
       const halo = { stroke: "#ffffff", "stroke-width": 3, "paint-order": "stroke", "stroke-linejoin": "round", "text-anchor": "middle", "font-family": RIVER_FONT,
         "data-drag": "riverLbl", "data-i": i, "pointer-events": "all", style: "cursor:move" };
       if (showLv) {
         const wElev = Math.round(Math.min(elevAt(a), elevAt(b)));
-        g.appendChild(el("text", Object.assign({ x: F(lx), y: F(yb), "font-size": 11, fill: "#5a90cc" }, halo), `水位 ${wElev} m`));
+        g.appendChild(el("text", Object.assign({ x: F(lx), y: F(yb), "font-size": 11, fill: "#4a80bc" }, halo), `水位 ${wElev} m`));
       }
       if (showName) g.appendChild(el("text", Object.assign({ x: F(lx), y: F(yb - (showLv ? 14 : 0)), "font-size": fs, "font-style": "italic", "font-weight": 600, fill: "#1d6cc2", "letter-spacing": 0.5 }, halo), rv.name));
     }
-    [0, 1].forEach(end => {                                         // 端点手柄（只在界面上显示，不导出）
+    [0, 1].forEach(end => {
       const k = end ? n - 1 : 0;
       const hit = { cx: F(xs[k]), cy: F(top[k]), "data-drag": "riverEnd", "data-i": i, "data-bk": end, "data-ui": "1", "pointer-events": "all", style: "cursor:ew-resize" };
       g.appendChild(el("circle", Object.assign({}, hit, { r: 14, fill: "rgba(0,0,0,0)" })));
       g.appendChild(el("circle", Object.assign({}, hit, { r: 5, fill: "#ffffff", stroke: "#2a7cd2", "stroke-width": 1.8 })));
     });
   });
-  svg.appendChild(g);
+  (targetG || svg).appendChild(g);
 }
 
 /* 植被/土地利用极简线稿图标（以 (0,0) 为地表面基点向上绘制，高度约 11~14 px） */
@@ -2857,10 +3157,14 @@ function vegGlyphEl(kind, x, y) {
   }
   return g;
 }
-/* 植被 / 土地利用示意：沿各段地形线均匀排布极简线稿图标，自动避开断面点三角；支持两端手柄拖动起止 */
-function renderVeg(svg, P, G) {
+/* 植被 / 土地利用示意：沿地形线排布，智能避开断面点、山峰、断层与所有河流/水库水面区间 */
+function renderVeg(svg, P, G, targetG) {
   const d = G.c.deco, totalKm = G.res.total_km, T = decoTerrain(G), yAt = x => T.at(T.sy, x), F = v => (+v).toFixed(2);
   const ptXs = (G.res.points || []).map(p => G.xpx(p.ch_km));
+  const placer = G.placer;
+  const waterSpans = placer ? placer.waterSpans : [];
+  const faultXs = placer ? placer.faultXs : [];
+  const peakXs = placer ? placer.peakXs : [];
   const g = el("g", { class: "deco-veg" });
   (d.veg || []).forEach((v, i) => {
     if (!VEG_TYPES[v.kind]) return;
@@ -2870,6 +3174,9 @@ function renderVeg(svg, P, G) {
     const step = 24;
     for (let x = xa + 12; x <= xb - 10; x += step) {
       if (ptXs.some(px => Math.abs(px - x) < 14)) continue;
+      if (peakXs.some(px => Math.abs(px - x) < 13)) continue;
+      if (faultXs.some(fx => Math.abs(fx - x) < 13)) continue;
+      if (waterSpans.some(([xL, xR]) => x >= xL - 6 && x <= xR + 6)) continue;
       const y = yAt(x);
       if (y - 14 < G.topY + 2) continue;
       const sym = vegGlyphEl(v.kind, x, y - 1.5);
@@ -2883,32 +3190,57 @@ function renderVeg(svg, P, G) {
       g.appendChild(el("circle", Object.assign({}, hit, { r: 3.6, fill: "#ffffff", stroke: "#4a6b43", "stroke-width": 1.4 })));
     });
   });
-  svg.appendChild(g);
+  (targetG || svg).appendChild(g);
 }
-/* 山峰符号：地形峰顶实心三角 ▲ + 山名与海拔，支持拖动移位与拖动文字 */
-function renderPeaks(svg, P, G) {
+/* 山峰符号：地形峰顶实心三角 ▲ + 智能避让山名与海拔（接入全局 PLACER，偏移时自动配细引线） */
+function renderPeaks(svg, P, G, targetG) {
   const d = G.c.deco, totalKm = G.res.total_km, T = decoTerrain(G), yAt = x => T.at(T.sy, x);
   const F = v => (+v).toFixed(2);
-  const raw = G.res.stations;
+  const raw = G.res.stations, placer = G.placer;
   const elevAt = km => { let lo = 0, hi = raw.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; raw[m][0] <= km ? lo = m : hi = m; } const t = (km - raw[lo][0]) / Math.max(raw[hi][0] - raw[lo][0], 1e-9); return raw[lo][1] + t * (raw[hi][1] - raw[lo][1]); };
   const g = el("g", { class: "deco-peaks" });
   (d.peaks || []).forEach((pk, i) => {
     const km = Math.max(0, Math.min(totalKm, +pk.km || 0)), x = G.xpx(km), y = yAt(x);
+    if (placer) placer.peakXs.push(x);
     const ev = pk.elev != null && isFinite(+pk.elev) ? +pk.elev : Math.round(elevAt(km));
     g.appendChild(el("path", { d: `M ${F(x)} ${F(y - 9.5)} L ${F(x + 5.8)} ${F(y + 0.8)} L ${F(x - 5.8)} ${F(y + 0.8)} Z`, fill: "#4b3828", stroke: "#ffffff", "stroke-width": 1.3, "paint-order": "stroke" }));
     g.appendChild(el("circle", { cx: F(x), cy: F(y - 3), r: 12, fill: "rgba(0,0,0,0)", "data-drag": "peakMove", "data-i": i, "data-ui": "1", "pointer-events": "all", style: "cursor:ew-resize" }));
-    const lo = pk.lo || { dx: 0, dy: 0 }, lx = x + lo.dx, ly = Math.max(G.topY + 14, y - 16 + lo.dy);
+    const showElev = d.peakElev !== false, showName = !!pk.name;
+    const evTxt = `${Math.round(ev)} m`;
+    const half = Math.max(showName ? estTextW(pk.name, 12.8) : 0, showElev ? estTextW(evTxt, 11) : 0) / 2 + 5;
+    const boxH = showName && showElev ? 27 : 15;
+    let lx = x, ly = Math.max(G.topY + boxH + 4, y - 16);
+    if (pk.lo) {
+      lx = x + pk.lo.dx;
+      ly = Math.max(G.topY + 14, y - 16 + pk.lo.dy);
+    } else if (placer && (showName || showElev)) {
+      const cands = [[0, -16], [0, -32], [-40, -18], [40, -18], [-58, -30], [58, -30], [0, -48], [-32, -46], [32, -46]];
+      let picked = null;
+      for (const [dx, dy] of cands) {
+        const cx = Math.min(Math.max(x + dx, G.left + half + 4), G.left + G.axesW - half - 4);
+        const cy = Math.max(G.topY + boxH + 3, y + dy);
+        const box = { x1: cx - half, x2: cx + half, y1: cy - boxH, y2: cy + 2 };
+        if (!placer.inFrame(box)) continue;
+        if (!placer.clearOfTerrain(box, 1.5)) continue;
+        if (!placer.clashes(box)) { picked = { lx: cx, ly: cy, box }; break; }
+      }
+      if (picked) { lx = picked.lx; ly = picked.ly; }
+    }
+    if (placer && (showName || showElev)) placer.addBox(lx - half, ly - boxH, lx + half, ly + 2, "peak");
+    if (Math.abs(lx - x) > 12 || (y - ly) > 25) {
+      g.appendChild(el("line", { x1: F(x), y1: F(y - 10), x2: F(lx), y2: F(ly + 2), stroke: "#8a7968", "stroke-width": 0.75, "stroke-dasharray": "2 2.2", opacity: 0.85 }));
+    }
     const halo = { stroke: "#ffffff", "stroke-width": 3, "paint-order": "stroke", "stroke-linejoin": "round", "text-anchor": "middle", "data-drag": "peakLbl", "data-i": i, "pointer-events": "all", style: "cursor:move" };
-    if (d.peakElev !== false) g.appendChild(el("text", Object.assign({ x: F(lx), y: F(ly), "font-size": 11, fill: "#6b5540" }, halo), `${Math.round(ev)} m`));
-    if (pk.name) g.appendChild(el("text", Object.assign({ x: F(lx), y: F(ly - (d.peakElev !== false ? 13 : 0)), "font-size": 12.8, "font-weight": 600, fill: "#3e2d1e" }, halo), pk.name));
+    if (showElev) g.appendChild(el("text", Object.assign({ x: F(lx), y: F(ly), "font-size": 11, fill: "#6b5540" }, halo), evTxt));
+    if (showName) g.appendChild(el("text", Object.assign({ x: F(lx), y: F(ly - (showElev ? 13 : 0)), "font-size": 12.8, "font-weight": 600, fill: "#3e2d1e" }, halo), pk.name));
   });
-  svg.appendChild(g);
+  (targetG || svg).appendChild(g);
 }
-/* 水库 / 湖泊符号：与河流共用绝对水平水面盆地填充 + 水平反光短线 + 可选左/右岸大坝梯形符号 */
-function renderReservoirs(svg, P, G) {
+/* 水库 / 湖泊符号：与河流共用水平水面盆地填充 + 水平反光短线 + 大坝梯形 + 全局 PLACER 避让 */
+function renderReservoirs(svg, P, G, targetG) {
   const d = G.c.deco, totalKm = G.res.total_km, defs = svg.querySelector("defs");
   const T = decoTerrain(G), yAt = x => T.at(T.sy, x), F = v => (+v).toFixed(2);
-  const raw = G.res.stations;
+  const raw = G.res.stations, placer = G.placer;
   const elevAt = km => { let lo = 0, hi = raw.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; raw[m][0] <= km ? lo = m : hi = m; } const t = (km - raw[lo][0]) / Math.max(raw[hi][0] - raw[lo][0], 1e-9); return raw[lo][1] + t * (raw[hi][1] - raw[lo][1]); };
   const g = el("g", { class: "deco-reservoirs" });
   (d.reservoirs || []).forEach((rv, i) => {
@@ -2919,6 +3251,7 @@ function renderReservoirs(svg, P, G) {
     const top = xs.map(yAt);
     const wb = waterBasinGeom(xs, top, 4.5);
     const yW = wb.yW;
+    if (placer) placer.waterSpans.push([wb.xL, wb.xR, yW]);
     const gid = "resG" + i;
     if (!document.getElementById(gid)) {
       const gr = el("linearGradient", { id: gid, x1: 0, y1: 0, x2: 0, y2: 1 });
@@ -2940,10 +3273,29 @@ function renderReservoirs(svg, P, G) {
     }
     if (wb.bodies.length) g.appendChild(el("path", { d: wb.bodies.join(" "), fill: "none", "data-drag": "reservoirMove", "data-i": i, "data-ui": "1", "pointer-events": "all", style: "cursor:grab" }));
     const wElev = Math.round(Math.min(elevAt(a), elevAt(b)));
-    const lo = rv.lo || { dx: 0, dy: 0 }, lx = cx + lo.dx, ly = Math.max(G.topY + 14, yW - 7 + lo.dy);
+    const showLv = d.reservoirLevel !== false, showName = !!rv.name;
+    const half = Math.max(showName ? estTextW(rv.name, 14) : 0, showLv ? 86 : 0) / 2 + 6;
+    const boxH = showName && showLv ? 31 : 17;
+    let lx = cx, ly = Math.max(G.topY + boxH + 4, yW - 7);
+    if (rv.lo) {
+      lx = cx + rv.lo.dx; ly = Math.max(G.topY + 14, yW - 7 + rv.lo.dy);
+    } else if (placer && (showName || showLv)) {
+      for (const [dx, lift] of [[0, 0], [0, 1], [-half - 16, 0], [half + 16, 0], [0, 2]]) {
+        const tx2 = Math.min(Math.max(cx + dx, G.left + half + 4), G.left + G.axesW - half - 4);
+        let ym = yW;
+        for (let x = tx2 - half; x <= tx2 + half; x += 2) ym = Math.min(ym, yAt(x));
+        const ty2 = Math.max(G.topY + boxH + 3, ym - 7 - lift * (boxH + 7));
+        const box = { x1: tx2 - half, x2: tx2 + half, y1: ty2 - boxH, y2: ty2 + 2 };
+        if (!placer.clashes(box)) { lx = tx2; ly = ty2; break; }
+      }
+    }
+    if (placer && (showName || showLv)) placer.addBox(lx - half, ly - boxH, lx + half, ly + 2, "reservoir");
+    if (Math.hypot(lx - cx, ly - yW) > Math.max(half, 26)) {
+      g.appendChild(el("line", { x1: F(lx), y1: F(ly + 3), x2: F(cx), y2: F(yW), stroke: "#5b9ad6", "stroke-width": 0.75, "stroke-dasharray": "2 2.4", opacity: 0.9 }));
+    }
     const halo = { stroke: "#ffffff", "stroke-width": 3, "paint-order": "stroke", "stroke-linejoin": "round", "text-anchor": "middle", "font-family": RIVER_FONT, "data-drag": "reservoirLbl", "data-i": i, "pointer-events": "all", style: "cursor:move" };
-    if (d.reservoirLevel !== false) g.appendChild(el("text", Object.assign({ x: F(lx), y: F(ly), "font-size": 11, fill: "#3b7ec2" }, halo), `蓄水位 ${wElev} m`));
-    if (rv.name) g.appendChild(el("text", Object.assign({ x: F(lx), y: F(ly - (d.reservoirLevel !== false ? 14 : 0)), "font-size": 14, "font-style": "italic", "font-weight": 600, fill: "#135ca8" }, halo), rv.name));
+    if (showLv) g.appendChild(el("text", Object.assign({ x: F(lx), y: F(ly), "font-size": 11, fill: "#3b7ec2" }, halo), `蓄水位 ${wElev} m`));
+    if (showName) g.appendChild(el("text", Object.assign({ x: F(lx), y: F(ly - (showLv ? 14 : 0)), "font-size": 14, "font-style": "italic", "font-weight": 600, fill: "#135ca8" }, halo), rv.name));
     [0, 1].forEach(end => {
       const k = end ? xs.length - 1 : 0;
       const hit = { cx: F(xs[k]), cy: F(top[k]), "data-drag": "reservoirEnd", "data-i": i, "data-bk": end, "data-ui": "1", "pointer-events": "all", style: "cursor:ew-resize" };
@@ -2951,28 +3303,28 @@ function renderReservoirs(svg, P, G) {
       g.appendChild(el("circle", Object.assign({}, hit, { r: 4.5, fill: "#ffffff", stroke: "#1d70b8", "stroke-width": 1.6 })));
     });
   });
-  svg.appendChild(g);
+  (targetG || svg).appendChild(g);
 }
-/* 断层符号：自地表切至基线的断层线 + 上/下盘半箭头（正断层/逆断层） + 编号，支持拖动位置与倾角 */
-function renderFaults(svg, P, G) {
+/* 断层符号：自地表切至基线的断层线 + 上/下盘半箭头（正断层/逆断层） + 全局避让编号 */
+function renderFaults(svg, P, G, targetG) {
   const d = G.c.deco, totalKm = G.res.total_km, T = decoTerrain(G), yAt = x => T.at(T.sy, x), F = v => (+v).toFixed(2);
-  const baseY = G.baseY, g = el("g", { class: "deco-faults" });
+  const baseY = G.baseY, g = el("g", { class: "deco-faults" }), placer = G.placer;
   P.geo = P.geo || {};
   P.geo.faults = [];
   (d.faults || []).forEach((ft, i) => {
     const km = Math.max(0, Math.min(totalKm, +ft.km || 0)), tx = G.xpx(km), ty = yAt(tx);
+    if (placer) placer.faultXs.push(tx);
     const deg = Math.max(-55, Math.min(55, +ft.dip || 22));
     const rad = deg * Math.PI / 180;
     const dy = Math.max(12, baseY - ty), ex = Math.max(G.left, Math.min(G.left + G.axesW, tx + dy * Math.tan(rad))), ey = baseY;
     P.geo.faults.push({ tx, ty, ex, ey });
     g.appendChild(el("line", { x1: F(tx), y1: F(ty - 3), x2: F(ex), y2: F(ey), stroke: "#b91c1c", "stroke-width": 2, "stroke-linecap": "round" }));
-    // 上下盘运动半箭头（沿断层中段两侧）
     const vx = ex - tx, vy = ey - ty, L = Math.hypot(vx, vy) || 1, ux = vx / L, uy = vy / L, nx = -uy, ny = ux;
     const mx = tx + vx * 0.48, my = ty + vy * 0.48, aLen = Math.min(18, L * 0.25);
-    const hangSign = deg >= 0 ? -1 : 1;   // 上盘所在法向侧（倾角向右下时左侧为下盘、右侧为上盘；nx=-uy<0 故 -nx 为右侧）
+    const hangSign = deg >= 0 ? -1 : 1;
     const rev = ft.kind === "reverse" ? -1 : 1;
     [-1, 1].forEach(side => {
-      const dir = (side === hangSign ? 1 : -1) * rev;   // 正断层：上盘下降(+u)，下盘相对上升(-u)
+      const dir = (side === hangSign ? 1 : -1) * rev;
       const ox = mx + nx * side * 5, oy = my + ny * side * 5;
       const x1 = ox - ux * aLen * 0.5 * dir, y1 = oy - uy * aLen * 0.5 * dir;
       const x2 = ox + ux * aLen * 0.5 * dir, y2 = oy + uy * aLen * 0.5 * dir;
@@ -2980,25 +3332,41 @@ function renderFaults(svg, P, G) {
       g.appendChild(el("path", { d: `M ${F(x1)} ${F(y1)} L ${F(x2)} ${F(y2)} L ${F(bx)} ${F(by)}`, fill: "none", stroke: "#b91c1c", "stroke-width": 1.3, "stroke-linecap": "round", "stroke-linejoin": "round" }));
     });
     if (ft.name) {
-      g.appendChild(el("text", { x: F(tx), y: F(Math.max(G.topY + 13, ty - 9)), "font-size": 12.5, "font-weight": 700, fill: "#b91c1c", "text-anchor": "middle", stroke: "#ffffff", "stroke-width": 3, "paint-order": "stroke" }, ft.name));
+      const hw = estTextW(ft.name, 12.5) / 2 + 4;
+      let fx = tx, fy = Math.max(G.topY + 14, ty - 11);
+      if (placer) {
+        for (const [dx, ddy] of [[0, -11], [-22, -14], [22, -14], [0, -26], [-32, -24], [32, -24]]) {
+          const cx2 = Math.min(Math.max(tx + dx, G.left + hw + 3), G.left + G.axesW - hw - 3);
+          const cy2 = Math.max(G.topY + 14, ty + ddy);
+          const box = { x1: cx2 - hw, x2: cx2 + hw, y1: cy2 - 13, y2: cy2 + 2 };
+          if (!placer.clashes(box)) { fx = cx2; fy = cy2; break; }
+        }
+        placer.addBox(fx - hw, fy - 13, fx + hw, fy + 2, "fault");
+      }
+      if (Math.hypot(fx - tx, fy - ty) > 18) {
+        g.appendChild(el("line", { x1: F(tx), y1: F(ty - 3), x2: F(fx), y2: F(fy + 2), stroke: "#dc2626", "stroke-width": 0.7, "stroke-dasharray": "2 2", opacity: 0.8 }));
+      }
+      g.appendChild(el("text", { x: F(fx), y: F(fy), "font-size": 12.5, "font-weight": 700, fill: "#b91c1c", "text-anchor": "middle", stroke: "#ffffff", "stroke-width": 3, "paint-order": "stroke" }, ft.name));
     }
     g.appendChild(el("line", { x1: F(tx), y1: F(ty), x2: F(ex), y2: F(ey), stroke: "rgba(0,0,0,0)", "stroke-width": 16, "data-drag": "faultDip", "data-i": i, "data-ui": "1", "pointer-events": "stroke", style: "cursor:ew-resize" }));
     g.appendChild(el("circle", { cx: F(tx), cy: F(ty), r: 10, fill: "rgba(0,0,0,0)", "data-drag": "faultMove", "data-i": i, "data-ui": "1", "pointer-events": "all", style: "cursor:grab" }));
     g.appendChild(el("circle", { cx: F(tx), cy: F(ty), r: 4, fill: "#ffffff", stroke: "#b91c1c", "stroke-width": 1.6, "data-drag": "faultMove", "data-i": i, "data-ui": "1", "pointer-events": "all", style: "cursor:grab" }));
   });
-  svg.appendChild(g);
+  (targetG || svg).appendChild(g);
 }
 
-/* 图例：表格下方的一条，花纹 / 河流 / 水库 / 山峰 / 断层 / 植被 / 岩层界线（紧凑出版卡片） */
-function renderLegend(svg, P, G, y0) {
-  const d = G.c.deco, defs = svg.querySelector("defs");
+/* 图例：表格下方的一条，随出版主题色板切换暖纸/期刊纯白风格 */
+function renderLegend(svg, P, G, y0, targetG) {
+  const d = G.c.deco, defs = svg.querySelector("defs"), th = G.th || themeOf(G.c.layout);
+  const lx0 = G.legLeft != null ? G.legLeft : G.left;
+  const lw = G.legW != null ? G.legW : G.axesW;
   const g = el("g", { class: "deco-legend" });
-  g.appendChild(el("rect", { x: G.left, y: y0, width: G.axesW, height: P.legH, rx: 3, fill: "#faf8f4", stroke: "#c5bdb0", "stroke-width": 0.9 }));
-  g.appendChild(el("text", { x: G.left + 12, y: y0 + 23.5, "font-size": 13.5, "font-weight": 700, fill: "#6e4722", "letter-spacing": 2 }, "图例"));
-  g.appendChild(el("line", { x1: G.left + 54, y1: y0 + 8, x2: G.left + 54, y2: y0 + P.legH - 8, stroke: "#dfd8cc", "stroke-width": 1 }));
-  let x = G.left + 66, row = 0;
+  g.appendChild(el("rect", { x: lx0, y: y0, width: lw, height: P.legH, rx: G.tableStyle === "journal" ? 0 : 2.5, fill: th.legBg, stroke: th.legStroke, "stroke-width": 0.9 }));
+  g.appendChild(el("text", { x: lx0 + 12, y: y0 + 23.5, "font-size": 13.5, "font-weight": 700, fill: th.legTitle, "letter-spacing": 2 }, "图例"));
+  g.appendChild(el("line", { x1: lx0 + 54, y1: y0 + 8, x2: lx0 + 54, y2: y0 + P.legH - 8, stroke: th.legSep, "stroke-width": 1 }));
+  let x = lx0 + 66, row = 0;
   P.items.forEach(it => {
-    if (x + it.w > G.left + G.axesW - 10) { row++; x = G.left + 14; }
+    if (x + it.w > lx0 + lw - 10) { row++; x = lx0 + 14; }
     const cy = y0 + 10 + row * 24 + 9;
     let sw = 0;
     if (it.kind === "lith") {
@@ -3031,10 +3399,10 @@ function renderLegend(svg, P, G, y0) {
       g.appendChild(el("line", { x1: x + 6, y1: cy - 8.5, x2: x + 19, y2: cy + 8.5, stroke: "#4b4038", "stroke-width": 0.9, "stroke-dasharray": "5 2.6", "stroke-linecap": "round" }));
       sw = 25;
     }
-    g.appendChild(el("text", { x: x + sw + 7, y: cy + 4.2, "font-size": 12.5, fill: "#3a332d" }, it.name));
+    g.appendChild(el("text", { x: x + sw + 7, y: cy + 4.2, "font-size": 12.5, fill: th.ink }, it.name));
     x += it.w;
   });
-  svg.appendChild(g);
+  (targetG || svg).appendChild(g);
 }
 
 /* 「断面装饰」分组：河流 / 山峰 / 水库 / 断层 / 植被 / 岩性花纹填充，各自独立开关 */
@@ -3503,14 +3871,23 @@ function renderFigure(res) {
   svg.innerHTML = "";
   const c = S.cfg;
 
-  /* --- 版式常量（「版式」组可调） --- */
+  /* --- 版式常量、主题色板与动态右边距（「版式」组可调） --- */
   const totalKm = res.total_km;
   const LAY = c.layout || {};
+  const th = themeOf(LAY);
+  const tableStyle = LAY.tableStyle || "boxed";
   const figW = LAY.figW > 0 ? LAY.figW : (totalKm > 20 ? 1600 : 1250);
   const left = 0.09 * figW;
-  const rightMargin = (6.4 * 9.5 + 26) * PX;
+  const hasZones = !!(c.show.zones && Array.isArray(res.zones) && res.zones.length);
+  const hasRightElev = !!c.show.elevAxisRight;
+  const maxZoneW = hasZones ? Math.max(...res.zones.map(z => estTextW(`${z.elev} m·${z.name}`, 11.7))) : 0;
+  const rightMargin = hasZones
+    ? Math.max(96, (hasRightElev ? 54 : 22) + maxZoneW + 16)
+    : (hasRightElev ? 62 : 24);
   const right = figW - rightMargin;
   const axesW = right - left;
+  const hdrW = tableStyle === "boxed" ? Math.min(left - 14, 96) : 0;
+  const tblLeftX = tableStyle === "boxed" ? Math.max(10, left - hdrW) : left;
   const terrainH = LAY.terrainH || 440;
   const titleStr = String(LAY.figTitle || "").trim();
   const topY = titleStr ? 56 : (c.show.endTags ? 30 : 24);
@@ -3577,8 +3954,7 @@ function renderFigure(res) {
 
   /* --- 三普土种行预算（满字号优先，行数让步） --- */
   const segs = res.segments;
-  const FS = LAY.fontScale || 1;   // 整体字号：参与换行/缩字号度量（渲染后统一缩放，二者叠加正好填满格宽）
-  // 字号应用范围不含表格时，表格换行/缩字号度量按原字号（表格不被缩放）
+  const FS = LAY.fontScale || 1;
   const FSTbl = ["all", "tbl"].includes(LAY.fontScaleScope || "all") ? FS : 1;
   const tzFit = (text, cellPx) => {
     const L = Math.max(String(text).length, 1);
@@ -3598,7 +3974,6 @@ function renderFigure(res) {
   const tzRowH = Math.max(rowH, maxTzRows * 15.3 * FSTbl * 1.18 + 10);
 
   const rowsOn = c.rows.filter(r => r.on && r.key !== "code");
-  // 行高按行独立：行内 rh 优先；tz 行取 max(行高, 内容所需)；profile 行特例
   const rowHOf = (row) => {
     const base = row && row.rh > 0 ? +row.rh : rowH;
     if (!row) return base;
@@ -3606,31 +3981,35 @@ function renderFigure(res) {
     if (row.key === "tz") return Math.max(base, tzRowH);
     return base;
   };
-  const tableH = stripH + rowsOn.reduce((a, r) => a + rowHOf(r), 0) + 8;   // 行区紧贴色带，底线紧贴末行（tableBot=行区底）
+  const tableH = stripH + rowsOn.reduce((a, r) => a + rowHOf(r), 0) + 8;
   const tableTop = topY + terrainH + axisGap;
   const tableBot = tableTop + tableH - 8;
-  const DEC = decoPlan(c, res, B, segs, axesW);   // 断面装饰方案（岩性花纹 / 河流 / 山峰 / 水库 / 断层 / 植被 / 图例）
-  const legY = tableBot + (c.show.scaleText ? 28 : 12);   // 图例紧贴表格/比例尺下方（消除原 40~62px 大白边）
-  const totalH = Math.round(DEC.legend ? (legY + DEC.legH + 14) : (tableBot + (c.show.scaleText ? 28 : 14)));
+  const legW = right - tblLeftX;
+  const DEC = decoPlan(c, res, B, segs, legW);
+  const showScaleBar = c.show.scaleBar !== false;
+  const showScaleText = !!c.show.scaleText;
+  const hasScaleRow = showScaleBar || showScaleText;
+  const scaleH = hasScaleRow ? (showScaleBar ? 34 : 26) : 12;
+  const legY = tableBot + scaleH;
+  const totalH = Math.round(DEC.legend ? (legY + DEC.legH + 14) : (tableBot + (hasScaleRow ? scaleH + 4 : 14)));
 
   svg.setAttribute("viewBox", `0 0 ${figW} ${totalH}`);
   svg.setAttribute("width", figW); svg.setAttribute("height", totalH);
   const xpx = (km) => left + (km + ext) / spanKm * axesW;
   const ypx = (d) => topY + (yTop - d) / (yTop - dispBase) * terrainH;
 
-  /* --- 行级独立分段（band 行）：各行可拥有与土种格不对齐的条带 --- */
+  /* --- 行级独立分段（band 行） --- */
   const bandOf = (row) => (row.band && Array.isArray((c.rowBands || {})[row.key]) && c.rowBands[row.key].length ? c.rowBands[row.key] : null);
   const rowYs = new Map();
   { let acc = tableTop + stripH; rowsOn.forEach(r => { rowYs.set(r.key, { y: acc, h: rowHOf(r) }); acc += rowHOf(r); }); }
   const bandSpans = rowsOn.map(r => ({ row: r, yv: rowYs.get(r.key) })).filter(x => bandOf(x.row));
 
-  /* --- 地形断面（两种配色：土种色分段渐变（默认）/ 经典灰渐变） --- */
+  /* --- <defs> 渐变与图案容器 --- */
   const terrStyle = LAY.terrStyle === "classic" ? "classic" : "soil";
-  // 地形着色段：与色带行一致（土种编号跨格合并时按合并段，否则逐格）
   const terrSegs = (() => {
     const cb = bandOf(c.rows.find(r => r.key === "code") || {});
     if (cb && bandSegsValid(cb, totalKm)) return cb.map(sg => ({ a: Math.max(0, sg.a ?? 0), b: Math.min(totalKm, sg.b ?? totalKm), color: sg.color }));
-    return segs.map((s, i) => ({ a: B[i], b: B[i + 1], color: s.color }));   // 快照失效时退回逐格着色，保证地形不缺色
+    return segs.map((s, i) => ({ a: B[i], b: B[i + 1], color: s.color }));
   })();
   const defs = el("defs", {});
   if (terrStyle === "classic") {
@@ -3640,24 +4019,30 @@ function renderFigure(res) {
     grad.appendChild(el("stop", { offset: "100%", "stop-color": LAY.terr3 || "#e5e2db" }));
     defs.appendChild(grad);
   } else {
-    // 全局灰底渐变（userSpaceOnUse：全图灰度一致，不随段内高差变化）
     const gBase = el("linearGradient", { id: "terrBase", gradientUnits: "userSpaceOnUse", x1: 0, y1: topY, x2: 0, y2: ypx(dispBase) });
     gBase.appendChild(el("stop", { offset: "0%", "stop-color": LAY.terr2 || "#ccc7be" }));
     gBase.appendChild(el("stop", { offset: "100%", "stop-color": LAY.terr3 || "#e5e2db" }));
     defs.appendChild(gBase);
-    // 表层色带渐变（每段：顶部薄层实色，向下四段过渡至完全透明，与灰底无级融合）
-    terrSegs.forEach((sg, i) => {
-      const col = sg.color || "#b0a99f";
-      const g = el("linearGradient", { id: "terrG" + i, x1: 0, y1: 0, x2: 0, y2: 1 });
-      g.appendChild(el("stop", { offset: "0%", "stop-color": col, "stop-opacity": "1" }));
-      g.appendChild(el("stop", { offset: "55%", "stop-color": col, "stop-opacity": "0.88" }));
-      g.appendChild(el("stop", { offset: "85%", "stop-color": col, "stop-opacity": "0.45" }));
-      g.appendChild(el("stop", { offset: "100%", "stop-color": col, "stop-opacity": "0" }));
-      defs.appendChild(g);
-    });
   }
   svg.appendChild(defs);
-  // 公共几何：段内地形点/边界插值（土种色表层、土类色断面线共用）
+
+  /* --- 语义分层 <g id="layer-...">：按绘图叠放顺序预建（装饰关闭时不产生空装饰层，兼顾 Illustrator 分层编辑） --- */
+  const mkLayer = (id) => { const g = el("g", { id }); svg.appendChild(g); return g; };
+  const gGrid = mkLayer("layer-grid");
+  const gTerrBase = mkLayer("layer-terrain-base");
+  const gLith = DEC.lith ? mkLayer("layer-lithology") : null;
+  const gSoilMantle = mkLayer("layer-soil-mantle");
+  const gFaults = DEC.faults ? mkLayer("layer-faults") : null;
+  const gWater = (DEC.rivers || DEC.reservoirs) ? mkLayer("layer-water") : null;
+  const gVeg = DEC.veg ? mkLayer("layer-veg") : null;
+  const gPoints = mkLayer("layer-points");
+  const gPeaks = DEC.peaks ? mkLayer("layer-peaks") : null;
+  const gAxes = mkLayer("layer-axes");
+  const gTable = mkLayer("layer-table");
+  const gScale = hasScaleRow ? mkLayer("layer-scale") : null;
+  const gLegend = DEC.legend ? mkLayer("layer-legend") : null;
+
+  /* --- 地形采样辅助与全局避让器 PLACER --- */
   const kmLo = stations[0][0], kmHi = stations[stations.length - 1][0];
   const dispAt = (km) => {
     const kk = Math.min(Math.max(km, kmLo), kmHi);
@@ -3666,135 +4051,6 @@ function renderFigure(res) {
     const t = (kk - stations[i][0]) / Math.max(stations[i + 1][0] - stations[i][0], 1e-9);
     return disp[i] + t * (disp[i + 1] - disp[i]);
   };
-  const D = bandAutoOf(LAY) ? autoTerrBandH(terrainH) : Math.max(0, Math.round(+LAY.terrBandH || 0));   // 表层色带厚度：自动约 3% 地形区高度；手动 0 = 不画
-  const DEC_G = { c, res, st: stations, disp, xpx, ypx, left, axesW, ext, topY, baseY: ypx(dispBase),   // 断面装饰用的几何
-    topOff: DEC.lith && c.deco.lithRange !== "whole" ? D * 0.92 : 0 };
-  // 段范围：首末段扩展覆盖两端外延区；左右各重叠 0.7px 消除相邻段抗锯齿白缝
-  const segRange = terrSegs.map((sg, i) => ({
-    a: i === 0 ? Math.min(sg.a, kmLo) : sg.a,
-    b: i === terrSegs.length - 1 ? Math.max(sg.b, kmHi) : sg.b,
-    color: sg.color,
-  }));
-  const segPts = (a, b) => {
-    const ka = Math.min(Math.max(a, kmLo), kmHi), kb = Math.min(Math.max(b, kmLo), kmHi);
-    const pts = [[ka, dispAt(ka)]];
-    stations.forEach((s, j) => { if (s[0] > ka && s[0] < kb) pts.push([s[0], disp[j]]); });
-    pts.push([kb, dispAt(kb)]);
-    return pts;
-  };
-  if (terrStyle === "classic") {
-    let dPath = `M ${xpx(stations[0][0])} ${ypx(dispBase)}`;
-    stations.forEach((s, i) => dPath += ` L ${xpx(s[0])} ${ypx(disp[i])}`);
-    dPath += ` L ${xpx(stations[stations.length - 1][0])} ${ypx(dispBase)} Z`;
-    svg.appendChild(el("path", { d: dPath, fill: "url(#terrGrad)", stroke: "none" }));
-    if (DEC.lith) renderLith(svg, defs, DEC, DEC_G);
-  } else {
-    // 表层着色：色带贴地形表面垂直向下 D 像素（同一土种无论高低位置都有颜色），带下接灰底渐变
-    // 表层带下缘钳制到基线：低洼段地形贴近 X 轴时，地形y+D 会越过轴线
-    // 画到轴下方（穿透），钳制后色带贴地形至多到基线，低处厚度随之变薄
-    const capY = ypx(dispBase);
-    const bandY = (p) => Math.min(ypx(p[1]) + D, capY);
-    // ① 各段灰底：上边界 = 地形线下移 D（表层带下至基线）
-    segRange.forEach(sg => {
-      const pts = segPts(sg.a, sg.b);
-      if (pts[pts.length - 1][0] - pts[0][0] < 0.3) return;
-      let d = `M ${xpx(pts[0][0]) - 0.7} ${ypx(dispBase)}`;
-      pts.forEach(p => d += ` L ${xpx(p[0])} ${bandY(p)}`);
-      d += ` L ${xpx(pts[pts.length - 1][0]) + 0.7} ${ypx(dispBase)} Z`;
-      svg.appendChild(el("path", { d, fill: "url(#terrBase)", stroke: "none" }));
-    });
-    if (DEC.lith) renderLith(svg, defs, DEC, DEC_G);
-    // ② 各段表层色带：地形线与其平行下移线围成的表层条带（手动厚度 0 = 不画）
-    if (D > 0) segRange.forEach((sg, i) => {
-      const pts = segPts(sg.a, sg.b);
-      if (pts[pts.length - 1][0] - pts[0][0] < 0.3) return;
-      let d = `M ${xpx(pts[0][0]) - 0.7} ${bandY(pts[0])}`;
-      pts.forEach(p => d += ` L ${xpx(p[0])} ${bandY(p)}`);
-      for (let k = pts.length - 1; k >= 0; k--) d += ` L ${xpx(pts[k][0])} ${ypx(pts[k][1])}`;
-      d += " Z";
-      svg.appendChild(el("path", { d, fill: `url(#terrG${i})`, stroke: "none" }));
-    });
-  }
-  /* --- 地形轮廓线：黑色（整体）或土种色（表面按段着色，端竖线与基线仍为黑） --- */
-  if (LAY.terrLine === "soil") {
-    segRange.forEach(sg => {
-      const pts = segPts(sg.a, sg.b);
-      if (pts.length < 2 || pts[pts.length - 1][0] - pts[0][0] < 0.3) return;
-      let d = `M ${xpx(pts[0][0])} ${ypx(pts[0][1])}`;
-      pts.forEach(p => d += ` L ${xpx(p[0])} ${ypx(p[1])}`);
-      svg.appendChild(el("path", { d, fill: "none", stroke: sg.color || "#3f3a36", "stroke-width": 1.5 }));
-    });
-    svg.appendChild(el("line", { x1: xpx(kmLo), x2: xpx(kmLo), y1: ypx(disp[0]), y2: ypx(dispBase), stroke: "#3f3a36", "stroke-width": 1.5 }));
-    svg.appendChild(el("line", { x1: xpx(kmHi), x2: xpx(kmHi), y1: ypx(disp[disp.length - 1]), y2: ypx(dispBase), stroke: "#3f3a36", "stroke-width": 1.5 }));
-    svg.appendChild(el("line", { x1: xpx(kmLo), x2: xpx(kmHi), y1: ypx(dispBase), y2: ypx(dispBase), stroke: "#3f3a36", "stroke-width": 1.5 }));
-  } else {
-    const lineC = LAY.terrLineColor || "#3f3a36";
-    let dPath2 = `M ${xpx(stations[0][0])} ${ypx(dispBase)}`;
-    stations.forEach((s, i) => dPath2 += ` L ${xpx(s[0])} ${ypx(disp[i])}`);
-    dPath2 += ` L ${xpx(stations[stations.length - 1][0])} ${ypx(dispBase)} Z`;
-    svg.appendChild(el("path", { d: dPath2, fill: "none", stroke: lineC, "stroke-width": 1.5 }));
-  }
-
-  /* --- 高程刻度与网格（可在制图要素中开关） --- */
-  if (c.show.elevAxis) {
-    const eSpan = res.elev_max - res.elev_min;
-    const tickStep = eSpan < 400 ? 100 : (eSpan < 1200 ? 200 : 250);
-    const ticks = [];
-    for (let t = res.y_base; t <= res.elev_max + tickStep; t += tickStep) {
-      if (t * ve <= yTop) ticks.push(t);
-    }
-    ticks.shift();
-    ticks.forEach(t => {
-      const y = ypx(t * ve);
-      svg.appendChild(el("line", { x1: left, x2: right, y1: y, y2: y, stroke: "#ded8ce", "stroke-width": 0.9, "stroke-dasharray": "2,3" }));
-      svg.appendChild(el("line", { x1: left - 5, x2: left, y1: y, y2: y, stroke: "#2f2b27", "stroke-width": 1 }));
-      svg.appendChild(el("text", { x: left - 9, y: y + 4.5, "text-anchor": "end", "font-size": 14, fill: "#3a352f" }, String(Math.round(t))));
-    });
-    const yl = el("text", { x: 0, y: 0, "font-size": 13.2, fill: "#333", "text-anchor": "middle" }, "高程 (m)");
-    yl.setAttribute("transform", `translate(${left - 52 * PX}, ${topY + terrainH / 2}) rotate(-90)`);
-    svg.appendChild(yl);
-  }
-
-  /* --- 地带性界线 --- */
-  if (c.show.zones) {
-    res.zones.forEach(z => {
-      const y = ypx(z.elev * ve);
-      if (y < topY - 1 || y > topY + terrainH) return;
-      svg.appendChild(el("line", { x1: left, x2: right, y1: y, y2: y, stroke: z.color, "stroke-width": 1.5, "stroke-dasharray": "5.5,4" }));
-    });
-    const zs = res.zones.slice().sort((a, b) => b.elev - a.elev);
-    let prevY = -1e9;
-    zs.forEach(z => {
-      const y = ypx(z.elev * ve);
-      if (y < topY - 2 || y > topY + terrainH) return;
-      const ty = Math.max(y + 4, prevY - 14);
-      svg.appendChild(el("text", { x: right + 16, y: ty, "font-size": 11.7, fill: z.color }, `${z.elev} m·${z.name}`));
-      prevY = ty;
-    });
-  }
-
-  /* --- 方向指针（右上角单向箭头，可拖） --- */
-  const namePlacedRects = [];
-  if (c.show.compass) {
-    const half = Math.max(30, Math.min(axesW * 0.04, 46));
-    let cx2 = right - 26 - half, ay = topY + 30;
-    if (c.pointerPos) {
-      cx2 = Math.min(Math.max(c.pointerPos.x, left + half + 10), right - half - 10);
-      ay = Math.min(Math.max(c.pointerPos.y, topY + 26), topY + terrainH - 20);
-    }
-    const hintZ = svg.__dragCtx && svg.__dragCtx.dragHint && svg.__dragCtx.dragHint.type === "pointer";
-    const aw = 13;
-    svg.appendChild(el("line", { x1: cx2 - half, x2: cx2 + half, y1: ay, y2: ay, stroke: "#ffffff", "stroke-width": 5.5, opacity: 0.85 }));
-    svg.appendChild(el("line", { x1: cx2 - half, x2: cx2 + half, y1: ay, y2: ay, stroke: hintZ ? "#c0392b" : "#1a1a1a", "stroke-width": 2.2 }));
-    svg.appendChild(el("path", { d: `M ${cx2 + half} ${ay} l ${-aw} -6.5 v 13 Z`, fill: hintZ ? "#c0392b" : "#1a1a1a" }));
-    svg.appendChild(el("text", { x: cx2, y: ay - 9, "font-size": 14.5, fill: hintZ ? "#c0392b" : "#111", "text-anchor": "middle",
-      ...haloAttr, "stroke-width": 4 }, `${res.wind} ${res.azimuth.toFixed(0)}°`));
-    svg.appendChild(el("rect", { x: cx2 - half - 14, y: ay - 26, width: 2 * (half + 14), height: 42, fill: "rgba(0,0,0,0)",
-      "data-drag": "pointer", "pointer-events": "all", style: "cursor:move" }));
-    namePlacedRects.push([cx2 - half - 14, cx2 + half + 16, ay - 24 * PX, ay + 12]);
-  }
-
-  /* --- 点位标记 + 高程 + 地名 --- */
   const kmOf = (x) => (x - left) * spanKm / axesW - ext;
   const elevAtKm = (km) => {
     const raw = res.stations;
@@ -3814,65 +4070,219 @@ function renderFigure(res) {
     const t = (km - stations[lo][0]) / Math.max(stations[hi][0] - stations[lo][0], 1e-9);
     return ypx(disp[lo] + t * (disp[hi] - disp[lo]));
   };
+  const PLACER = createPlacer(left, right, topY, terrainH, terrY, kmOf);
+
+  /* --- 地形基体 + 岩性花纹 + 等厚法向表层土壤色带 --- */
+  const D = bandAutoOf(LAY) ? autoTerrBandH(terrainH) : Math.max(0, Math.round(+LAY.terrBandH || 0));
+  const DEC_G = {
+    c, res, st: stations, disp, xpx, ypx, left, axesW, ext, topY, baseY: ypx(dispBase),
+    topOff: DEC.lith && c.deco.lithRange !== "whole" ? D * 0.9 : 0,
+    th, tableStyle, legLeft: tblLeftX, legW, placer: PLACER,
+  };
+  const segRange = terrSegs.map((sg, i) => ({
+    a: i === 0 ? Math.min(sg.a, kmLo) : sg.a,
+    b: i === terrSegs.length - 1 ? Math.max(sg.b, kmHi) : sg.b,
+    color: sg.color,
+  }));
+  const segPts = (a, b) => {
+    const ka = Math.min(Math.max(a, kmLo), kmHi), kb = Math.min(Math.max(b, kmLo), kmHi);
+    const pts = [[ka, dispAt(ka)]];
+    stations.forEach((s, j) => { if (s[0] > ka && s[0] < kb) pts.push([s[0], disp[j]]); });
+    pts.push([kb, dispAt(kb)]);
+    return pts;
+  };
+  const F2 = v => (+v).toFixed(2);
+  if (terrStyle === "classic") {
+    let dPath = `M ${F2(xpx(stations[0][0]))} ${F2(ypx(dispBase))}`;
+    stations.forEach((s, i) => dPath += ` L ${F2(xpx(s[0]))} ${F2(ypx(disp[i]))}`);
+    dPath += ` L ${F2(xpx(stations[stations.length - 1][0]))} ${F2(ypx(dispBase))} Z`;
+    gTerrBase.appendChild(el("path", { d: dPath, fill: "url(#terrGrad)", stroke: "none" }));
+    if (DEC.lith) renderLith(svg, defs, DEC, DEC_G, gLith);
+  } else {
+    const capY = ypx(dispBase);
+    // ① 各段灰底
+    segRange.forEach(sg => {
+      const pts = segPts(sg.a, sg.b);
+      if (pts[pts.length - 1][0] - pts[0][0] < 0.02) return;
+      const ptsPx = pts.map(p => [xpx(p[0]), ypx(p[1])]);
+      const botPx = D > 0 ? offsetTerrainDown(ptsPx, D * 0.85, capY, ptsPx[0][0], ptsPx[ptsPx.length - 1][0]) : ptsPx;
+      let d = `M ${F2(ptsPx[0][0] - 0.7)} ${F2(capY)}`;
+      botPx.forEach(p => d += ` L ${F2(p[0])} ${F2(p[1])}`);
+      d += ` L ${F2(ptsPx[ptsPx.length - 1][0] + 0.7)} ${F2(capY)} Z`;
+      gTerrBase.appendChild(el("path", { d, fill: "url(#terrBase)", stroke: "none" }));
+    });
+    if (DEC.lith) renderLith(svg, defs, DEC, DEC_G, gLith);
+    // ② 等厚法向混合偏移表层土壤色带（实色高保真，彻底消除陡坡挤扁与谷底渐隐透明）
+    if (D > 0) segRange.forEach((sg) => {
+      const pts = segPts(sg.a, sg.b);
+      if (pts[pts.length - 1][0] - pts[0][0] < 0.02) return;
+      const ptsPx = pts.map(p => [xpx(p[0]), ypx(p[1])]);
+      const botPx = offsetTerrainDown(ptsPx, D, capY, ptsPx[0][0], ptsPx[ptsPx.length - 1][0]);
+      let d = `M ${F2(botPx[0][0] - 0.6)} ${F2(botPx[0][1])}`;
+      for (let k = 0; k < botPx.length; k++) d += ` L ${F2(botPx[k][0])} ${F2(botPx[k][1])}`;
+      d += ` L ${F2(botPx[botPx.length - 1][0] + 0.6)} ${F2(botPx[botPx.length - 1][1])}`;
+      d += ` L ${F2(ptsPx[ptsPx.length - 1][0] + 0.6)} ${F2(ptsPx[ptsPx.length - 1][1])}`;
+      for (let k = ptsPx.length - 1; k >= 0; k--) d += ` L ${F2(ptsPx[k][0])} ${F2(ptsPx[k][1])}`;
+      d += ` L ${F2(ptsPx[0][0] - 0.6)} ${F2(ptsPx[0][1])} Z`;
+      const col = sg.color || "#b0a99f";
+      gSoilMantle.appendChild(el("path", { d, fill: col, "fill-opacity": 0.94, stroke: "none", "data-soil-mantle": "1" }));
+      // 柔和表土底缘衔接线
+      let dBot = `M ${F2(botPx[0][0])} ${F2(botPx[0][1])}`;
+      for (let k = 1; k < botPx.length; k++) dBot += ` L ${F2(botPx[k][0])} ${F2(botPx[k][1])}`;
+      gSoilMantle.appendChild(el("path", { d: dBot, fill: "none", stroke: tintShift(col, -0.22), "stroke-width": 0.65, opacity: 0.55, "stroke-linejoin": "round" }));
+    });
+  }
+  /* --- 地形轮廓线（圆角收口，消除尖峰斜接毛刺） --- */
+  if (LAY.terrLine === "soil") {
+    segRange.forEach(sg => {
+      const pts = segPts(sg.a, sg.b);
+      if (pts.length < 2 || pts[pts.length - 1][0] - pts[0][0] < 0.02) return;
+      let d = `M ${F2(xpx(pts[0][0]))} ${F2(ypx(pts[0][1]))}`;
+      pts.forEach(p => d += ` L ${F2(xpx(p[0]))} ${F2(ypx(p[1]))}`);
+      gSoilMantle.appendChild(el("path", { d, fill: "none", stroke: sg.color || th.frame, "stroke-width": 1.5, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+    });
+    gSoilMantle.appendChild(el("line", { x1: xpx(kmLo), x2: xpx(kmLo), y1: ypx(disp[0]), y2: ypx(dispBase), stroke: th.frame, "stroke-width": 1.5 }));
+    gSoilMantle.appendChild(el("line", { x1: xpx(kmHi), x2: xpx(kmHi), y1: ypx(disp[disp.length - 1]), y2: ypx(dispBase), stroke: th.frame, "stroke-width": 1.5 }));
+    gSoilMantle.appendChild(el("line", { x1: xpx(kmLo), x2: xpx(kmHi), y1: ypx(dispBase), y2: ypx(dispBase), stroke: th.frame, "stroke-width": 1.5 }));
+  } else {
+    const lineC = LAY.terrLineColor || th.frame;
+    let dPath2 = `M ${F2(xpx(stations[0][0]))} ${F2(ypx(dispBase))}`;
+    stations.forEach((s, i) => dPath2 += ` L ${F2(xpx(s[0]))} ${F2(ypx(disp[i]))}`);
+    dPath2 += ` L ${F2(xpx(stations[stations.length - 1][0]))} ${F2(ypx(dispBase))} Z`;
+    gSoilMantle.appendChild(el("path", { d: dPath2, fill: "none", stroke: lineC, "stroke-width": 1.5, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  }
+
+  /* --- 高程刻度与网格（保留基线高程刻度；支持双侧高程轴） --- */
+  if (c.show.elevAxis || hasRightElev) {
+    const eSpan = res.elev_max - res.elev_min;
+    const tickStep = eSpan < 400 ? 100 : (eSpan < 1200 ? 200 : 250);
+    const ticks = [];
+    for (let t = res.y_base; t <= res.elev_max + tickStep; t += tickStep) {
+      if (t * ve <= yTop + 1e-6) ticks.push(t);
+    }
+    ticks.forEach((t, ti) => {
+      const y = ypx(t * ve);
+      const isBase = ti === 0;
+      if (!isBase) {
+        gGrid.appendChild(el("line", { x1: left, x2: right, y1: y, y2: y, stroke: th.grid, "stroke-width": 0.85, "stroke-dasharray": "2,3" }));
+      }
+      if (c.show.elevAxis) {
+        gAxes.appendChild(el("line", { x1: left - 5, x2: left, y1: y, y2: y, stroke: th.frame, "stroke-width": 1 }));
+        // 基线刻度略上提 1px，避免与下方「水平距离(km)」压盖
+        gAxes.appendChild(el("text", { x: left - 9, y: isBase ? y - 1 : y + 4.5, "text-anchor": "end", "font-size": isBase ? 12.5 : 13.8, fill: th.axisInk }, String(Math.round(t))));
+      }
+      if (hasRightElev) {
+        // 与地带性界线共存时右刻度线朝内绘，数值贴右框外侧，界线标签自动右移避让
+        gAxes.appendChild(el("line", { x1: hasZones ? right - 4 : right, x2: hasZones ? right : right + 5, y1: y, y2: y, stroke: th.frame, "stroke-width": 1 }));
+        gAxes.appendChild(el("text", { x: right + (hasZones ? 6 : 9), y: isBase ? y - 1 : y + 4.5, "text-anchor": "start", "font-size": isBase ? 12.5 : 13.8, fill: th.axisInk }, String(Math.round(t))));
+      }
+    });
+    if (c.show.elevAxis) {
+      const yl = el("text", { x: 0, y: 0, "font-size": 13.2, fill: th.axisInk, "text-anchor": "middle" }, "高程 (m)");
+      yl.setAttribute("transform", `translate(${left - 52 * PX}, ${topY + terrainH / 2}) rotate(-90)`);
+      gAxes.appendChild(yl);
+    }
+  }
+
+  /* --- 地带性界线（高对比度可读文字 + 原色短色标 + 修复降序防重叠方向） --- */
+  if (hasZones) {
+    res.zones.forEach(z => {
+      const y = ypx(z.elev * ve);
+      if (y < topY - 1 || y > topY + terrainH) return;
+      gGrid.appendChild(el("line", { x1: left, x2: right, y1: y, y2: y, stroke: z.color, "stroke-width": 1.45, "stroke-dasharray": "5.5,4", opacity: 0.9 }));
+    });
+    const zs = res.zones.slice().sort((a, b) => b.elev - a.elev);
+    const zBaseX = right + (hasRightElev ? 48 : 6);
+    let prevY = -1e9;
+    zs.forEach(z => {
+      const y = ypx(z.elev * ve);
+      if (y < topY - 2 || y > topY + terrainH) return;
+      const ty = Math.min(topY + terrainH - 2, Math.max(y + 4, prevY + 15));
+      const inkC = readableZoneColor(z.color);
+      gAxes.appendChild(el("line", { x1: zBaseX, x2: zBaseX + 10, y1: ty - 3.8, y2: ty - 3.8, stroke: z.color, "stroke-width": 2.2, "stroke-linecap": "round" }));
+      gAxes.appendChild(el("text", { x: zBaseX + 14, y: ty, "font-size": 11.7, "font-weight": 500, fill: inkC }, `${z.elev} m·${z.name}`));
+      prevY = ty;
+    });
+  }
+
+  /* --- 方向指针（右上角单向箭头，可拖，优先登记 PLACER） --- */
+  if (c.show.compass) {
+    const half = Math.max(30, Math.min(axesW * 0.04, 46));
+    let cx2 = right - 26 - half, ay = topY + 30;
+    if (c.pointerPos) {
+      cx2 = Math.min(Math.max(c.pointerPos.x, left + half + 10), right - half - 10);
+      ay = Math.min(Math.max(c.pointerPos.y, topY + 26), topY + terrainH - 20);
+    }
+    const hintZ = svg.__dragCtx && svg.__dragCtx.dragHint && svg.__dragCtx.dragHint.type === "pointer";
+    const aw = 13;
+    gAxes.appendChild(el("line", { x1: cx2 - half, x2: cx2 + half, y1: ay, y2: ay, stroke: "#ffffff", "stroke-width": 5.5, opacity: 0.85 }));
+    gAxes.appendChild(el("line", { x1: cx2 - half, x2: cx2 + half, y1: ay, y2: ay, stroke: hintZ ? "#c0392b" : th.ink, "stroke-width": 2.2 }));
+    gAxes.appendChild(el("path", { d: `M ${cx2 + half} ${ay} l ${-aw} -6.5 v 13 Z`, fill: hintZ ? "#c0392b" : th.ink }));
+    gAxes.appendChild(el("text", { x: cx2, y: ay - 9, "font-size": 14.5, fill: hintZ ? "#c0392b" : th.ink, "text-anchor": "middle",
+      ...haloAttr, "stroke-width": 4 }, `${res.wind} ${res.azimuth.toFixed(0)}°`));
+    gAxes.appendChild(el("rect", { x: cx2 - half - 14, y: ay - 26, width: 2 * (half + 14), height: 42, fill: "rgba(0,0,0,0)",
+      "data-drag": "pointer", "pointer-events": "all", style: "cursor:move" }));
+    PLACER.addBox(cx2 - half - 14, ay - 24 * PX, cx2 + half + 16, ay + 12, "compass");
+  }
+
   /* --- 土种垂线（可选）与选中土种格区间联动高亮 --- */
   if (c.show.segGuides && nPts >= 2) {
     for (let j = 1; j <= nPts - 1; j++) {
       const gx = xpx(B[j]), gy = terrY(B[j]);
-      svg.appendChild(el("line", { x1: gx, x2: gx, y1: gy, y2: topY + terrainH, stroke: "#7a6c5d", "stroke-width": 0.85, "stroke-dasharray": "3 3", opacity: 0.65, "pointer-events": "none" }));
+      gPoints.appendChild(el("line", { x1: gx, x2: gx, y1: gy, y2: topY + terrainH, stroke: "#4e4338", "stroke-width": 0.95, "stroke-dasharray": "4 3", opacity: 0.8, "pointer-events": "none" }));
     }
   }
   if (c.cellSel != null && c.cellSel >= 0 && c.cellSel < nPts) {
     const ci = c.cellSel, aKm = B[ci], bKm = B[ci + 1], wKm = bKm - aKm;
     const gx0 = ci === 0 ? left : xpx(aKm), gx1 = ci === nPts - 1 ? right : xpx(bKm);
-    svg.appendChild(el("rect", { x: gx0, y: topY, width: Math.max(1, gx1 - gx0), height: terrainH, fill: "rgba(192,57,43,0.07)", "data-ui": "1", "pointer-events": "none" }));
-    if (ci > 0) svg.appendChild(el("line", { x1: gx0, x2: gx0, y1: terrY(aKm), y2: tableTop, stroke: "#c0392b", "stroke-width": 1.3, "stroke-dasharray": "4 3", "data-ui": "1", "pointer-events": "none" }));
-    if (ci < nPts - 1) svg.appendChild(el("line", { x1: gx1, x2: gx1, y1: terrY(bKm), y2: tableTop, stroke: "#c0392b", "stroke-width": 1.3, "stroke-dasharray": "4 3", "data-ui": "1", "pointer-events": "none" }));
+    gPoints.appendChild(el("rect", { x: gx0, y: topY, width: Math.max(1, gx1 - gx0), height: terrainH, fill: "rgba(192,57,43,0.07)", "data-ui": "1", "pointer-events": "none" }));
+    if (ci > 0) gPoints.appendChild(el("line", { x1: gx0, x2: gx0, y1: terrY(aKm), y2: tableTop, stroke: "#c0392b", "stroke-width": 1.3, "stroke-dasharray": "4 3", "data-ui": "1", "pointer-events": "none" }));
+    if (ci < nPts - 1) gPoints.appendChild(el("line", { x1: gx1, x2: gx1, y1: terrY(bKm), y2: tableTop, stroke: "#c0392b", "stroke-width": 1.3, "stroke-dasharray": "4 3", "data-ui": "1", "pointer-events": "none" }));
     const pct = totalKm > 0 ? (wKm / totalKm * 100).toFixed(1) : "0.0";
     const rTxt = `起止 ${aKm.toFixed(2)}–${bKm.toFixed(2)} km · 宽 ${wKm.toFixed(2)} km (${pct}%)`;
-    const rW = rTxt.length * 7.2 + 16, rX = Math.min(Math.max((gx0 + gx1) / 2 - rW / 2, left + 4), right - rW - 4), rY = topY + 6;
-    svg.appendChild(el("rect", { x: rX, y: rY, width: rW, height: 21, rx: 4, fill: "rgba(192,57,43,0.9)", "data-ui": "1", "pointer-events": "none" }));
-    svg.appendChild(el("text", { x: rX + rW / 2, y: rY + 14.5, "font-size": 11.5, fill: "#fff", "text-anchor": "middle", "data-ui": "1", "pointer-events": "none" }, rTxt));
+    const rW = estTextW(rTxt, 11.5) + 18, rX = Math.min(Math.max((gx0 + gx1) / 2 - rW / 2, left + 4), right - rW - 4), rY = topY + 6;
+    gPoints.appendChild(el("rect", { x: rX, y: rY, width: rW, height: 21, rx: 4, fill: "rgba(192,57,43,0.9)", "data-ui": "1", "pointer-events": "none" }));
+    gPoints.appendChild(el("text", { x: rX + rW / 2, y: rY + 14.5, "font-size": 11.5, fill: "#fff", "text-anchor": "middle", "data-ui": "1", "pointer-events": "none" }, rTxt));
   }
+
+  /* --- 点位标记 + 高程白底圆角胶囊 + 智能避让地名 --- */
   const lblHidden = {};
   S.table.forEach(r => { if (r.lbl === false) lblHidden[String(r.no)] = true; });
   const sortedPts = res.points.slice().sort((a, b) => a.ch_km - b.ch_km);
   sortedPts.forEach(p => {
     const cx = xpx(p.ch_km);
-    const cy = terrY(p.ch_km);   // 贴合平滑后高程曲线（原始 DEM 采样点会偏离平滑曲线）
+    const cy = terrY(p.ch_km);
     if (lblHidden[String(p.no)]) return;
     const hintP = svg.__dragCtx && svg.__dragCtx.dragHint && svg.__dragCtx.dragHint.type === "point" && String(svg.__dragCtx.dragHint.no) === String(p.no);
     if (hintP) {
-      svg.appendChild(el("line", { x1: cx, x2: cx, y1: cy, y2: topY + terrainH, stroke: "#c0392b", "stroke-width": 1.3, "stroke-dasharray": "4 3", "data-ui": "1", "pointer-events": "none" }));
+      gPoints.appendChild(el("line", { x1: cx, x2: cx, y1: cy, y2: topY + terrainH, stroke: "#c0392b", "stroke-width": 1.3, "stroke-dasharray": "4 3", "data-ui": "1", "pointer-events": "none" }));
     }
-    svg.appendChild(el("path", { d: `M ${cx} ${cy - 4.5} l ${hintP ? 7 : 5} ${hintP ? 10 : 8} h ${hintP ? -14 : -10} Z`,
+    gPoints.appendChild(el("path", { d: `M ${F2(cx)} ${F2(cy - 4.5)} l ${hintP ? 7 : 5} ${hintP ? 10 : 8} h ${hintP ? -14 : -10} Z`,
       fill: "#b93228", stroke: "#ffffff", "stroke-width": hintP ? 2 : 1.1, "paint-order": "stroke",
       "data-drag": "point", "data-no": p.no, "pointer-events": "all", style: "cursor:ew-resize" }));
     if (c.show.elev) {
       const elevTxt = p.elev.toFixed(0);
-      const eHa = p.ch_km < 0.04 * totalKm ? "start" : (p.ch_km > 0.96 * totalKm ? "end" : "middle");
-      let eX = p.ch_km < 0.04 * totalKm ? cx + 2 : (p.ch_km > 0.96 * totalKm ? cx - 2 : cx);
-      const ew = elevTxt.length * 7.8;
-      if (eHa === "middle") {
-        if (eX - ew / 2 < left + 4) eX = left + 4 + ew / 2;
-        else if (eX + ew / 2 > right - 4) eX = right - 4 - ew / 2;
-      } else if (eHa === "start" && eX + ew > right - 4) {
-        eX = right - 4 - ew;
-      } else if (eHa === "end" && eX - ew < left + 4) {
-        eX = left + 4 + ew;
+      const pw = Math.max(28, estTextW(elevTxt, 11.8) + 8), ph = 15.5;
+      let px0 = cx - pw / 2;
+      if (px0 < left + 3) px0 = left + 3;
+      if (px0 + pw > right - 3) px0 = right - 3 - pw;
+      let py0 = Math.min(cy + 8, topY + terrainH - ph - 3);
+      for (let step = 0; step < 3; step++) {
+        const box = { x1: px0, x2: px0 + pw, y1: py0, y2: py0 + ph };
+        if (!PLACER.clashes(box)) break;
+        const nextY = py0 + ph + 2;
+        if (nextY + ph <= topY + terrainH - 2) py0 = nextY; else break;
       }
-      const eY = Math.min(cy + 9 * PX + 8, topY + terrainH - 5);
-      svg.appendChild(el("text", { x: eX, y: eY, "font-size": 13, fill: "#a03030", "text-anchor": eHa, ...haloAttr }, elevTxt));
+      gPoints.appendChild(el("rect", { x: F2(px0), y: F2(py0), width: F2(pw), height: F2(ph), rx: 3, fill: "rgba(255,255,255,0.86)", stroke: "rgba(160,48,48,0.28)", "stroke-width": 0.7, "pointer-events": "none" }));
+      gPoints.appendChild(el("text", { x: F2(px0 + pw / 2), y: F2(py0 + 11.6), "font-size": 11.8, "font-weight": 600, fill: "#9e2a24", "text-anchor": "middle", "pointer-events": "none" }, elevTxt));
+      PLACER.addBox(px0, py0, px0 + pw, py0 + ph, "elev", 1.5);
     }
     if (!c.show.names) return;
     const name = p.name || "—";
-    const fsName = 14, lh = 18;
-    const lw = name.length * fsName + 10;
-    const xHa = p.ch_km < 0.04 * totalKm ? "start"
-            : p.ch_km > 0.96 * totalKm ? "end"
-            : "middle";
-    let baseX = p.ch_km < 0.04 * totalKm ? cx + 4
-             : p.ch_km > 0.96 * totalKm ? cx - 4
-             : cx;
+    const fsName = 13.8, lh = 18;
+    const lw = estTextW(name, fsName) + 10;
+    const xHa = p.ch_km < 0.04 * totalKm ? "start" : (p.ch_km > 0.96 * totalKm ? "end" : "middle");
+    let baseX = p.ch_km < 0.04 * totalKm ? cx + 4 : (p.ch_km > 0.96 * totalKm ? cx - 4 : cx);
     if (xHa === "middle") {
       if (baseX - lw / 2 < left + 6) baseX = left + 6 + lw / 2;
       else if (baseX + lw / 2 > right - 6) baseX = right - 6 - lw / 2;
@@ -3881,21 +4291,10 @@ function renderFigure(res) {
     } else if (xHa === "end" && baseX - lw < left + 6) {
       baseX = left + 6 + lw;
     }
-    const DXS = xHa === "start" ? [0, 0.58, 1.12]
-              : xHa === "end" ? [0, -0.58, -1.12]
-              : [0, 0.58, -0.58, 1.12, -1.12];
+    const DXS = xHa === "start" ? [0, 0.58, 1.12] : xHa === "end" ? [0, -0.58, -1.12] : [0, 0.58, -0.58, 1.12, -1.12];
     const rectOf = (lx, yTop2) => {
       const rx0 = xHa === "middle" ? lx - lw / 2 : (xHa === "start" ? lx : lx - lw);
-      return [rx0, rx0 + lw, yTop2, yTop2 + lh + 2];
-    };
-    const clashes = (r) => namePlacedRects.some(q => q[0] < r[1] && r[0] < q[1] && q[2] < r[3] && r[2] < q[3]);
-    const clearOfTerrain = (r) => {
-      let minY = 1e9;
-      for (let s2 = 0; s2 <= 4; s2++) {
-        const yy = terrY(kmOf(r[0] + (r[1] - r[0]) * s2 / 4));
-        if (yy < minY) minY = yy;
-      }
-      return r[3] <= minY - 2;
+      return { x1: rx0, x2: rx0 + lw, y1: yTop2, y2: yTop2 + lh + 2 };
     };
     const off = (c.labelOffsets || {})[p.no];
     let pick;
@@ -3917,14 +4316,14 @@ function renderFigure(res) {
           const lx = baseX + dxf * lw;
           const yTopT = cy + cd.dy;
           const r = rectOf(lx, yTopT);
-          if (r[0] < left + 4 || r[1] > right - 4) continue;
+          if (r.x1 < left + 4 || r.x2 > right - 4) continue;
           if (cd.up && yTopT < topY + 4) continue;
           if (!cd.up && yTopT + lh > topY + terrainH - 8) continue;
-          if (cd.up && !clearOfTerrain(r)) continue;
-          if (!clashes(r)) { pickA = { lx, yTop: yTopT, up: cd.up, dxf, rect: r }; break; }
+          if (cd.up && !PLACER.clearOfTerrain(r, 2)) continue;
+          if (!PLACER.clashes(r)) { pickA = { lx, yTop: yTopT, up: cd.up, dxf, rect: r }; break; }
           if (!pickA) pickA = { lx, yTop: yTopT, up: cd.up, dxf, rect: r };
         }
-        if (pickA && !clashes(pickA.rect)) break;
+        if (pickA && !PLACER.clashes(pickA.rect)) break;
       }
       if (!pickA) {
         const yTopT = Math.max(cy - 34 - lh, topY + 4);
@@ -3933,16 +4332,15 @@ function renderFigure(res) {
       pick = pickA;
     }
     const labX = pick.lx, labTop = pick.yTop;
-    namePlacedRects.push(pick.rect);
-    const attachX = xHa === "middle" ? labX - Math.sign(pick.dxf || 0) * lw * 0.42
-                  : xHa === "start" ? labX : labX - lw;
-    const ly1 = pick.up ? cy - 6 : cy + 24;
+    PLACER.addBox(pick.rect.x1, pick.rect.y1, pick.rect.x2, pick.rect.y2, "name", 2);
+    const attachX = xHa === "middle" ? labX - Math.sign(pick.dxf || 0) * lw * 0.42 : xHa === "start" ? labX : labX - lw;
+    const ly1 = pick.up ? cy - 6 : cy + 25;
     const ly2 = pick.up ? labTop + lh + 2 : labTop - 1;
-    svg.appendChild(el("line", { x1: cx, x2: attachX, y1: ly1, y2: ly2,
+    gPoints.appendChild(el("line", { x1: F2(cx), x2: F2(attachX), y1: F2(ly1), y2: F2(ly2),
       stroke: "#888", "stroke-width": 0.8, "stroke-dasharray": "2.6,2.6" }));
     const hintN = svg.__dragCtx && svg.__dragCtx.dragHint && svg.__dragCtx.dragHint.type === "name" && String(svg.__dragCtx.dragHint.no) === String(p.no);
-    svg.appendChild(el("text", { x: labX, y: labTop + lh - 2, "font-size": fsName,
-      fill: hintN ? "#c0392b" : "#111", "font-weight": hintN ? "bold" : "normal",
+    gPoints.appendChild(el("text", { x: F2(labX), y: F2(labTop + lh - 2), "font-size": fsName,
+      fill: hintN ? "#c0392b" : th.ink, "font-weight": hintN ? "bold" : "normal",
       "text-anchor": "middle", "data-drag": "name", "data-no": p.no,
       "pointer-events": "all", style: "cursor:move", ...haloAttr }, name));
   });
@@ -3950,15 +4348,13 @@ function renderFigure(res) {
   /* --- 水平距离轴 --- */
   if (c.show.axis) {
     const axisY = topY + terrainH;
-    svg.appendChild(el("line", { x1: left, x2: right, y1: axisY, y2: axisY, stroke: "#444", "stroke-width": 1.4 }));
-    // 刻度单位（km）：手动按所选；自动沿用原刻度（5 / 1 / 0.5 km），刻度放不下时逐级放大到数字不压盖为止。
-    // 此前固定每 5 km 一格，300 km 以上的长断面刻度数字互相压盖。刻度 < 0.5 km 时轴单位显示为米
+    gAxes.appendChild(el("line", { x1: left, x2: right, y1: axisY, y2: axisY, stroke: th.frame, "stroke-width": 1.35 }));
     const AXIS_STEPS = [0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 20, 25, 50, 100, 200, 500];
     const fmtAxis = (t, st) => st < 0.5 ? String(Math.round(t * 1000))
       : (Math.abs(t - Math.round(t)) < 1e-9 ? String(Math.round(t)) : t.toFixed(1));
     let kmStep = +c.axisStep || (totalKm > 20 ? 5 : (totalKm > 6 ? 1 : 0.5));
-    if (!(+c.axisStep > 0)) {   // 自动：按最大标签宽度估算所需间距，超出图宽能容纳的刻度数就放大一级
-      const maxTicks = st => Math.floor(axesW / (fmtAxis(Math.floor(spanKm / st + 1e-9) * st, st).length * 8.4 + 8));   // 按最宽（末位）标签估
+    if (!(+c.axisStep > 0)) {
+      const maxTicks = st => Math.floor(axesW / (fmtAxis(Math.floor(spanKm / st + 1e-9) * st, st).length * 8.4 + 8));
       while (kmStep < AXIS_STEPS[AXIS_STEPS.length - 1] && Math.floor(spanKm / kmStep + 1e-9) > maxTicks(kmStep)) {
         kmStep = AXIS_STEPS[AXIS_STEPS.indexOf(kmStep) + 1];
       }
@@ -3966,13 +4362,34 @@ function renderFigure(res) {
     const nTicks = Math.floor(spanKm / kmStep + 1e-9);
     for (let i = 0; i <= nTicks; i++) {
       const t = i * kmStep, x = xpx(t - ext);
-      svg.appendChild(el("line", { x1: x, x2: x, y1: axisY, y2: axisY + 5, stroke: "#444", "stroke-width": 1 }));
-      svg.appendChild(el("text", { x, y: axisY + 19, "font-size": 14.6, fill: "#333", "text-anchor": "middle" }, fmtAxis(t, kmStep)));
+      gAxes.appendChild(el("line", { x1: x, x2: x, y1: axisY, y2: axisY + 5, stroke: th.frame, "stroke-width": 1 }));
+      gAxes.appendChild(el("text", { x, y: axisY + 19, "font-size": 14.2, fill: th.axisInk, "text-anchor": "middle" }, fmtAxis(t, kmStep)));
     }
-    svg.appendChild(el("text", { x: left - 9, y: axisY + 13.9, "font-size": 13.2, fill: "#333", "text-anchor": "end" }, kmStep < 0.5 ? "水平距离(m)" : "水平距离(km)"));
+    gAxes.appendChild(el("text", { x: left - 9, y: axisY + 18, "font-size": 12.8, fill: th.axisInk, "text-anchor": "end" }, kmStep < 0.5 ? "水平距离(m)" : "水平距离(km)"));
   }
 
-  /* --- 土种色带 + 表格 --- */
+  /* --- 土种色带 + 出版表格（闭口全框 / 期刊三线 / 经典简洁） + 发生层微纹饰 --- */
+  const drawProfileCol = (host, seq, x0, x1, ry, rh) => {
+    if (!seq || x1 <= x0 + 1) return;
+    const colW = Math.max(9, Math.min(x1 - x0 - 8, 44));
+    const colX = (x0 + x1) / 2 - colW / 2;
+    const colH = rh - 14;
+    let yy = ry + 7;
+    const topY2 = yy;
+    seq.forEach(([ln, lc, lw2]) => {
+      const hh = lw2 * colH;
+      host.appendChild(el("rect", { x: F2(colX), y: F2(yy), width: F2(colW), height: F2(hh), fill: lc, stroke: "#ffffff", "stroke-width": 0.65, "pointer-events": "none" }));
+      const hpid = horizonPatternId(defs, ln, lc);
+      host.appendChild(el("rect", { x: F2(colX), y: F2(yy), width: F2(colW), height: F2(hh), fill: `url(#${hpid})`, stroke: "none", "pointer-events": "none" }));
+      if (hh > 11 && colW >= 18) {
+        host.appendChild(el("text", { x: F2(colX + colW / 2), y: F2(yy + hh / 2 + 3.4), "font-size": 8.5,
+          fill: contrast(lc), "text-anchor": "middle", "font-weight": "bold", "pointer-events": "none" }, ln));
+      }
+      yy += hh;
+    });
+    host.appendChild(el("rect", { x: F2(colX), y: F2(topY2), width: F2(colW), height: F2(colH), rx: 1, fill: "none", stroke: "#5c5349", "stroke-width": 0.75, "pointer-events": "none" }));
+    host.appendChild(el("line", { x1: F2(colX - 3), x2: F2(colX + colW + 3), y1: F2(topY2), y2: F2(topY2), stroke: th.frame, "stroke-width": 1.5, "pointer-events": "none" }));
+  };
   if (segs.length) {
     const xpx0 = xpx;
     const dispB = B;
@@ -3980,16 +4397,19 @@ function renderFigure(res) {
     const showCode = c.rows.find(r => r.key === "code")?.on;
     const codeBand = bandOf(c.rows.find(r => r.key === "code") || {});
     const fitFontCode = (text, cellPx) => Math.max(6, Math.min(15.3, (cellPx - 6) / (text.length * 0.62 * FSTbl)));
+    if (tableStyle === "boxed" && hdrW > 0) {
+      gTable.appendChild(el("rect", { x: tblLeftX, y: stripTop, width: left - tblLeftX, height: tableBot - stripTop, fill: th.tblHeadBg, stroke: "none" }));
+    }
     segs.forEach((s, i) => {
       let x0 = xpx0(dispB[i]), x1 = xpx0(dispB[i + 1]);
       if (i === 0) x0 = left;
       if (i === segs.length - 1) x1 = right;
       if (x1 <= x0 + 0.5) return;
-      if (!codeBand) {   // 色带行 band 模式：相邻同编号合并，在格循环后按段绘制
+      if (!codeBand) {
         const sel = c.cellSel === i;
-        svg.appendChild(el("rect", { x: x0, y: stripTop, width: x1 - x0, height: stripH, fill: s.color, stroke: sel ? "#c0392b" : "#fff", "stroke-width": sel ? 2.6 : 1.4, "data-drag": "cell", "data-i": i, "pointer-events": "all", style: "cursor:pointer" }));
+        gTable.appendChild(el("rect", { x: x0, y: stripTop, width: x1 - x0, height: stripH, fill: s.color, stroke: sel ? "#c0392b" : "#fff", "stroke-width": sel ? 2.6 : 1.2, "data-drag": "cell", "data-i": i, "pointer-events": "all", style: "cursor:pointer" }));
         if (showCode && s.code) {
-          svg.appendChild(el("text", { x: (x0 + x1) / 2, y: stripTop + stripH / 2 + 5.5,
+          gTable.appendChild(el("text", { x: (x0 + x1) / 2, y: stripTop + stripH / 2 + 5.5,
             "font-size": fitFontCode(String(s.code), x1 - x0).toFixed(1), "font-weight": "bold",
             fill: contrast(s.color), "text-anchor": "middle", "pointer-events": "none" }, String(s.code)));
         }
@@ -4000,26 +4420,9 @@ function renderFigure(res) {
         const rh = rowHOf(row);
         const ry = ryAcc;
         ryAcc += rh;
-        if (bandOf(row)) return;   // band 行在格循环外按行独立绘制（分段与土种格不对齐）；行高已记账
+        if (bandOf(row)) return;
         if (row.key === "profile") {
-          const seq = profileSequence(s.tl, s.yl, s.tz);
-          if (seq && x1 > x0 + 1) {
-            const colW = Math.max(9, Math.min(x1 - x0 - 8, 44));
-            const colX = (x0 + x1) / 2 - colW / 2;
-            const colH = rh - 14;
-            let yy = ry + 7;
-            const topY2 = yy;
-            seq.forEach(([ln, lc, lw2]) => {
-              const hh = lw2 * colH;
-              svg.appendChild(el("rect", { x: colX, y: yy, width: colW, height: hh, fill: lc, stroke: "#fff", "stroke-width": 0.7 }));
-              if (hh > 11 && colW >= 18) {
-                svg.appendChild(el("text", { x: colX + colW / 2, y: yy + hh / 2 + 3.6, "font-size": 8.5,
-                  fill: contrast(lc), "text-anchor": "middle", "font-weight": "bold" }, ln));
-              }
-              yy += hh;
-            });
-            svg.appendChild(el("line", { x1: colX - 3, x2: colX + colW + 3, y1: topY2, y2: topY2, stroke: "#3f3a36", "stroke-width": 1.6 }));
-          }
+          drawProfileCol(gTable, profileSequence(s.tl, s.yl, s.tz), x0, x1, ry, rh);
         } else {
           let lines, fs2;
           if (row.key === "tz") {
@@ -4034,16 +4437,12 @@ function renderFigure(res) {
           }
           const lh2 = fs2 * 1.18;
           const yFirst = ry + rh / 2 - (lines.length - 1) * lh2 / 2 + fs2 * 0.36;
-          const e = el("text", { x: (x0 + x1) / 2, y: yFirst,
-            "font-size": fs2.toFixed(1), fill: "#111", "text-anchor": "middle" });
-          lines.forEach((line, li2) => {
-            e.appendChild(el("tspan", { x: (x0 + x1) / 2, dy: li2 === 0 ? 0 : lh2 }, line));
-          });
-          svg.appendChild(e);
+          const e = el("text", { x: (x0 + x1) / 2, y: yFirst, "font-size": fs2.toFixed(1), fill: th.ink, "text-anchor": "middle" });
+          lines.forEach((line, li2) => e.appendChild(el("tspan", { x: (x0 + x1) / 2, dy: li2 === 0 ? 0 : lh2 }, line)));
+          gTable.appendChild(e);
         }
       });
     });
-    /* --- 色带行 band 模式：相邻同编号合并为宽色带段 --- */
     if (codeBand) {
       codeBand.forEach((sg, k) => {
         let x0 = xpx(Math.max(0, Math.min(sg.a ?? 0, totalKm)));
@@ -4052,22 +4451,20 @@ function renderFigure(res) {
         if (k === codeBand.length - 1) x1 = right;
         if (x1 <= x0 + 0.5) return;
         const selB = c.bandSel && c.bandSel.key === "code" && c.bandSel.k === k;
-        svg.appendChild(el("rect", { x: x0, y: stripTop, width: x1 - x0, height: stripH, fill: sg.color || "#ccc", stroke: selB ? "#c0392b" : "#fff", "stroke-width": selB ? 2.6 : 1.4, "data-drag": "bcell", "data-bk": "code", "data-k": k, "pointer-events": "all", style: "cursor:pointer" }));
+        gTable.appendChild(el("rect", { x: x0, y: stripTop, width: x1 - x0, height: stripH, fill: sg.color || "#ccc", stroke: selB ? "#c0392b" : "#fff", "stroke-width": selB ? 2.6 : 1.2, "data-drag": "bcell", "data-bk": "code", "data-k": k, "pointer-events": "all", style: "cursor:pointer" }));
         if (showCode && sg.text && sg.text !== "—") {
-          svg.appendChild(el("text", { x: (x0 + x1) / 2, y: stripTop + stripH / 2 + 5.5,
+          gTable.appendChild(el("text", { x: (x0 + x1) / 2, y: stripTop + stripH / 2 + 5.5,
             "font-size": fitFontCode(String(sg.text), x1 - x0).toFixed(1), "font-weight": "bold",
             fill: contrast(sg.color || "#ccc"), "text-anchor": "middle", "pointer-events": "none" }, String(sg.text)));
         }
         if (k >= 1) {
           const hintBB = svg.__dragCtx && svg.__dragCtx.dragHint && svg.__dragCtx.dragHint.type === "bbound" && svg.__dragCtx.dragHint.key === "code" && svg.__dragCtx.dragHint.i === k;
-          svg.appendChild(el("line", { x1: x0, x2: x0, y1: stripTop, y2: stripTop + stripH, stroke: hintBB ? "#c0392b" : "#5a4632", "stroke-width": hintBB ? 2.6 : 1.3, "pointer-events": "none" }));
-          svg.appendChild(el("line", { x1: x0, x2: x0, y1: stripTop, y2: stripTop + stripH, stroke: "rgba(192,57,43,0)", "stroke-width": 16, "pointer-events": "all", "data-drag": "bbound", "data-bk": "code", "data-k": k, style: "cursor:ew-resize" }));
+          gTable.appendChild(el("line", { x1: x0, x2: x0, y1: stripTop, y2: stripTop + stripH, stroke: hintBB ? "#c0392b" : th.bandDiv, "stroke-width": hintBB ? 2.6 : 1.1, "pointer-events": "none" }));
+          gTable.appendChild(el("line", { x1: x0, x2: x0, y1: stripTop, y2: stripTop + stripH, stroke: "rgba(192,57,43,0)", "stroke-width": 16, "pointer-events": "all", "data-drag": "bbound", "data-bk": "code", "data-k": k, style: "cursor:ew-resize" }));
         }
       });
     }
     const btmY = tableTop + tableH - 8;
-    // 共享边界可见线只在行区内绘制：不穿色带行（色带格白描边自分隔）、
-    // 不穿色带下 8px 间隙与行区底部 8px 间隙（避免底稿竖线在段块外透出）
     const rowTop = stripTop + stripH;
     const rowBot = rowTop + rowsOn.reduce((a, r) => a + rowHOf(r), 0);
     const solidSpans = (() => {
@@ -4081,10 +4478,9 @@ function renderFigure(res) {
     dispB.slice(1, -1).forEach((b, k) => {
       const j = k + 1, x = xpx0(b);
       const hintB = svg.__dragCtx && svg.__dragCtx.dragHint && svg.__dragCtx.dragHint.type === "bound" && svg.__dragCtx.dragHint.j === j;
-      solidSpans.forEach(([y0, y1]) => svg.appendChild(el("line", { x1: x, x2: x, y1: y0, y2: y1, stroke: hintB ? "#c0392b" : "#888", "stroke-width": hintB ? 2.4 : 1, "pointer-events": "none" })));
-      svg.appendChild(el("line", { x1: x, x2: x, y1: stripTop, y2: btmY, stroke: "rgba(192,57,43,0)", "stroke-width": 16, "class": "bound-hit", "pointer-events": "all", "data-drag": "bound", "data-j": j, style: "cursor:ew-resize" }));
+      solidSpans.forEach(([y0, y1]) => gTable.appendChild(el("line", { x1: x, x2: x, y1: y0, y2: y1, stroke: hintB ? "#c0392b" : th.tblRule, "stroke-width": hintB ? 2.4 : (tableStyle === "journal" ? 0.65 : 0.9), "pointer-events": "none" })));
+      gTable.appendChild(el("line", { x1: x, x2: x, y1: stripTop, y2: btmY, stroke: "rgba(192,57,43,0)", "stroke-width": 16, "class": "bound-hit", "pointer-events": "all", "data-drag": "bound", "data-j": j, style: "cursor:ew-resize" }));
     });
-    /* --- band 行绘制：跨土种条带（不透明段块填满 + 段文字/构型柱 + 行内边界线） --- */
     bandSpans.forEach(({ row, yv }) => {
       const segsB = bandOf(row);
       const rh = yv.h, ry = yv.y;
@@ -4096,78 +4492,71 @@ function renderFigure(res) {
         if (x1 <= x0 + 0.5) return;
         const selB = c.bandSel && c.bandSel.key === row.key && c.bandSel.k === k;
         if (row.key === "profile") {
-          // 构型柱按段绘制（相邻同序列合并为宽柱）
-          const seq = profileSequence(sg.tl, sg.yl, sg.tz);
-          if (seq && x1 > x0 + 1) {
-            const colW = Math.max(9, Math.min(x1 - x0 - 8, 44));
-            const colX = (x0 + x1) / 2 - colW / 2;
-            const colH = rh - 14;
-            let yy = ry + 7;
-            const topY2 = yy;
-            seq.forEach(([ln, lc, lw2]) => {
-              const hh = lw2 * colH;
-              svg.appendChild(el("rect", { x: colX, y: yy, width: colW, height: hh, fill: lc, stroke: "#fff", "stroke-width": 0.7 }));
-              if (hh > 11 && colW >= 18) {
-                svg.appendChild(el("text", { x: colX + colW / 2, y: yy + hh / 2 + 3.6, "font-size": 8.5,
-                  fill: contrast(lc), "text-anchor": "middle", "font-weight": "bold", "pointer-events": "none" }, ln));
-              }
-              yy += hh;
-            });
-            svg.appendChild(el("line", { x1: colX - 3, x2: colX + colW + 3, y1: topY2, y2: topY2, stroke: "#3f3a36", "stroke-width": 1.6, "pointer-events": "none" }));
-          }
-          if (selB) svg.appendChild(el("rect", { x: x0 + 1.5, y: ry + 1.5, width: x1 - x0 - 3, height: rh - 3, fill: "none", stroke: "#c0392b", "stroke-width": 2.2, "pointer-events": "none" }));
+          drawProfileCol(gTable, profileSequence(sg.tl, sg.yl, sg.tz), x0, x1, ry, rh);
+          if (selB) gTable.appendChild(el("rect", { x: x0 + 1.5, y: ry + 1.5, width: x1 - x0 - 3, height: rh - 3, fill: "none", stroke: "#c0392b", "stroke-width": 2.2, "pointer-events": "none" }));
         } else {
-          if (selB) svg.appendChild(el("rect", { x: x0 + 1.5, y: ry + 1.5, width: x1 - x0 - 3, height: rh - 3, fill: "none", stroke: "#c0392b", "stroke-width": 2.2, "pointer-events": "none" }));
+          if (selB) gTable.appendChild(el("rect", { x: x0 + 1.5, y: ry + 1.5, width: x1 - x0 - 3, height: rh - 3, fill: "none", stroke: "#c0392b", "stroke-width": 2.2, "pointer-events": "none" }));
           const v = sg.text == null || sg.text === "" ? "—" : String(sg.text);
           const fit = tzFit(v, x1 - x0);
           const fs2 = Math.min(fit.fs, 15.3);
           const lh2 = fs2 * 1.18;
           const yFirst = ry + rh / 2 - (fit.lines.length - 1) * lh2 / 2 + fs2 * 0.36;
-          const e = el("text", { x: (x0 + x1) / 2, y: yFirst, "font-size": fs2.toFixed(1), fill: "#111", "text-anchor": "middle", "pointer-events": "none" });
+          const e = el("text", { x: (x0 + x1) / 2, y: yFirst, "font-size": fs2.toFixed(1), fill: th.ink, "text-anchor": "middle", "pointer-events": "none" });
           fit.lines.forEach((line, li2) => e.appendChild(el("tspan", { x: (x0 + x1) / 2, dy: li2 === 0 ? 0 : lh2 }, line)));
-          svg.appendChild(e);
+          gTable.appendChild(e);
         }
-        svg.appendChild(el("rect", { x: x0, y: ry, width: x1 - x0, height: rh, fill: "transparent", "data-drag": "bcell", "data-bk": row.key, "data-k": k, "pointer-events": "all", style: "cursor:pointer" }));
+        gTable.appendChild(el("rect", { x: x0, y: ry, width: x1 - x0, height: rh, fill: "transparent", "data-drag": "bcell", "data-bk": row.key, "data-k": k, "pointer-events": "all", style: "cursor:pointer" }));
         if (k >= 1) {
           const hintBB = svg.__dragCtx && svg.__dragCtx.dragHint && svg.__dragCtx.dragHint.type === "bbound" && svg.__dragCtx.dragHint.key === row.key && svg.__dragCtx.dragHint.i === k;
-          svg.appendChild(el("line", { x1: x0, x2: x0, y1: ry, y2: ry + rh, stroke: hintBB ? "#c0392b" : "#8a5a2a", "stroke-width": hintBB ? 2.6 : 1.3, "pointer-events": "none" }));
-          svg.appendChild(el("line", { x1: x0, x2: x0, y1: ry, y2: ry + rh, stroke: "rgba(192,57,43,0)", "stroke-width": 16, "pointer-events": "all", "data-drag": "bbound", "data-bk": row.key, "data-k": k, style: "cursor:ew-resize" }));
+          gTable.appendChild(el("line", { x1: x0, x2: x0, y1: ry, y2: ry + rh, stroke: hintBB ? "#c0392b" : th.bandDiv, "stroke-width": hintBB ? 2.6 : (tableStyle === "journal" ? 0.75 : 1.05), "pointer-events": "none" }));
+          gTable.appendChild(el("line", { x1: x0, x2: x0, y1: ry, y2: ry + rh, stroke: "rgba(192,57,43,0)", "stroke-width": 16, "pointer-events": "all", "data-drag": "bbound", "data-bk": row.key, "data-k": k, style: "cursor:ew-resize" }));
         }
       });
     });
-    svg.appendChild(el("line", { x1: left, x2: right, y1: stripTop, y2: stripTop, stroke: "#4a443e", "stroke-width": 1.15 }));
-    svg.appendChild(el("line", { x1: left, x2: right, y1: stripTop + stripH, y2: stripTop + stripH, stroke: "#4a443e", "stroke-width": 1.15 }));
+    const ruleX0 = tblLeftX;
+    gTable.appendChild(el("line", { x1: ruleX0, x2: right, y1: stripTop, y2: stripTop, stroke: th.frame, "stroke-width": tableStyle === "journal" ? 1.35 : 1.25 }));
+    gTable.appendChild(el("line", { x1: ruleX0, x2: right, y1: stripTop + stripH, y2: stripTop + stripH, stroke: th.frame, "stroke-width": tableStyle === "journal" ? 0.9 : 1.05 }));
     let ryAcc2 = stripTop + stripH;
-    rowsOn.forEach((row) => {
+    const lblX = tableStyle === "boxed" ? (tblLeftX + left) / 2 : left - 10;
+    const lblAnc = tableStyle === "boxed" ? "middle" : "end";
+    rowsOn.forEach((row, rIdx) => {
       const rh = rowHOf(row);
       const ry = ryAcc2;
       ryAcc2 += rh;
-      svg.appendChild(el("line", { x1: left, x2: right, y1: ry, y2: ry, stroke: "#b8b0a4", "stroke-width": 0.75 }));
-      svg.appendChild(el("text", { x: left - 9, y: ry + rh / 2 + 4.5, "font-size": 13.5, fill: "#3a352f", "text-anchor": "end" }, row.label));
+      if (rIdx > 0) {
+        gTable.appendChild(el("line", { x1: ruleX0, x2: right, y1: ry, y2: ry, stroke: th.tblRule, "stroke-width": tableStyle === "journal" ? 0.55 : 0.75 }));
+      }
+      gTable.appendChild(el("text", { x: lblX, y: ry + rh / 2 + 4.5, "font-size": 13.2, "font-weight": tableStyle === "boxed" ? 600 : 500, fill: th.axisInk, "text-anchor": lblAnc }, row.label));
     });
-    svg.appendChild(el("line", { x1: left, x2: right, y1: tableBot, y2: tableBot, stroke: "#4a443e", "stroke-width": 1.15 }));
+    gTable.appendChild(el("line", { x1: ruleX0, x2: right, y1: tableBot, y2: tableBot, stroke: th.frame, "stroke-width": tableStyle === "journal" ? 1.35 : 1.25 }));
     const codeRowDef = c.rows.find(r => r.key === "code");
     if (codeRowDef?.on) {
-      svg.appendChild(el("text", { x: left - 9, y: stripTop + stripH / 2 + 4.5, "font-size": 13.5, fill: "#3a352f", "text-anchor": "end" }, codeRowDef.label || "土种编号"));
+      gTable.appendChild(el("text", { x: lblX, y: stripTop + stripH / 2 + 4.5, "font-size": 13.2, "font-weight": tableStyle === "boxed" ? 600 : 500, fill: th.axisInk, "text-anchor": lblAnc }, codeRowDef.label || "土种编号"));
+    }
+    if (tableStyle === "boxed") {
+      gTable.appendChild(el("line", { x1: tblLeftX, x2: tblLeftX, y1: tableTop, y2: tableBot, stroke: th.frame, "stroke-width": 1.25 }));
+      gTable.appendChild(el("line", { x1: left, x2: left, y1: tableTop, y2: tableBot, stroke: th.frame, "stroke-width": 1.05 }));
+      gTable.appendChild(el("line", { x1: right, x2: right, y1: tableTop, y2: tableBot, stroke: th.frame, "stroke-width": 1.25 }));
+    } else if (tableStyle === "classic") {
+      gTable.appendChild(el("line", { x1: left, x2: left, y1: tableTop, y2: tableBot, stroke: th.frame, "stroke-width": 1.25 }));
+      gTable.appendChild(el("line", { x1: right, x2: right, y1: tableTop, y2: tableBot, stroke: th.frame, "stroke-width": 1.25 }));
     }
   }
 
-  /* --- 四边框线 + 出版级图幅标注（主标题/端点方位/真实土壤带/比例尺注记） + 拖拽数值气泡 --- */
-  svg.appendChild(el("line", { x1: left, x2: right, y1: topY, y2: topY, stroke: "#2f2b27", "stroke-width": 1.35 }));
-  svg.appendChild(el("line", { x1: left, x2: left, y1: topY, y2: topY + terrainH, stroke: "#2f2b27", "stroke-width": 1.35 }));
-  svg.appendChild(el("line", { x1: left, x2: left, y1: tableTop, y2: tableBot, stroke: "#2f2b27", "stroke-width": 1.35 }));
-  svg.appendChild(el("line", { x1: right, x2: right, y1: topY, y2: topY + terrainH, stroke: "#2f2b27", "stroke-width": 1.35 }));
-  svg.appendChild(el("line", { x1: right, x2: right, y1: tableTop, y2: tableBot, stroke: "#2f2b27", "stroke-width": 1.35 }));
+  /* --- 地形区四边框线 + 主标题 / 端点方位 / 真实土壤带 / 图形比例尺 / 拖拽气泡 --- */
+  gAxes.appendChild(el("line", { x1: left, x2: right, y1: topY, y2: topY, stroke: th.frame, "stroke-width": 1.3 }));
+  gAxes.appendChild(el("line", { x1: left, x2: left, y1: topY, y2: topY + terrainH, stroke: th.frame, "stroke-width": 1.3 }));
+  gAxes.appendChild(el("line", { x1: right, x2: right, y1: topY, y2: topY + terrainH, stroke: th.frame, "stroke-width": 1.3 }));
   if (titleStr) {
-    svg.appendChild(el("text", { x: (left + right) / 2, y: 34, "font-size": 20, "font-weight": 700, fill: "#1f1c18", "text-anchor": "middle", "letter-spacing": 1.2 }, titleStr));
+    gAxes.appendChild(el("text", { x: (left + right) / 2, y: 34, "font-size": 20, "font-weight": 700, fill: th.ink, "text-anchor": "middle", "letter-spacing": 1.2 }, titleStr));
   }
   if (c.show.endTags) {
     const dirs8 = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"];
     const az = ((+res.azimuth || 0) % 360 + 360) % 360;
     const endW = dirs8[Math.round(az / 45) % 8], startW = dirs8[Math.round(((az + 180) % 360) / 45) % 8];
     const lTag = `${(LAY.endLeft || "").trim() || "A"}（${startW}）`, rTag = `${(LAY.endRight || "").trim() || "A'"}（${endW}）`;
-    svg.appendChild(el("text", { x: left, y: topY - 8, "font-size": 13.5, "font-weight": 700, fill: "#2a2520", "text-anchor": "start" }, lTag));
-    svg.appendChild(el("text", { x: right, y: topY - 8, "font-size": 13.5, "font-weight": 700, fill: "#2a2520", "text-anchor": "end" }, rTag));
+    gAxes.appendChild(el("text", { x: left, y: topY - 8, "font-size": 13.5, "font-weight": 700, fill: th.ink, "text-anchor": "start" }, lTag));
+    gAxes.appendChild(el("text", { x: right, y: topY - 8, "font-size": 13.5, "font-weight": 700, fill: th.ink, "text-anchor": "end" }, rTag));
   }
   if (hasSoilStrip) {
     const gStrip = el("g", Object.assign({ class: "soil-strip-ref" }, c.show.soilStripExport ? {} : { "data-ui": "1" }));
@@ -4181,49 +4570,41 @@ function renderFigure(res) {
       gStrip.appendChild(rEl);
     });
     gStrip.appendChild(el("rect", { x: left, y: sy, width: axesW, height: sh, fill: "none", stroke: "#888", "stroke-width": 0.6 }));
-    svg.appendChild(gStrip);
+    gAxes.appendChild(gStrip);
   }
-  if (c.show.scaleText) {
-    const niceS = v => {
-      if (!(v > 0)) return 1000;
-      const p = Math.pow(10, Math.floor(Math.log10(v)) - 1);
-      return Math.max(100, Math.round(v / p) * p);
-    };
-    const physW_m = axesW / 37.795 * 0.01;   // 96 DPI 名义图幅宽度（米）
-    const hDen = niceS((spanKm * 1000) / Math.max(physW_m, 1e-3));
-    const vDen = niceS(hDen / Math.max(ve, 1));
-    const sTxt = `水平比例尺 ≈ 1:${hDen.toLocaleString()}   ·   垂直比例尺 ≈ 1:${vDen.toLocaleString()}（垂直夸张 ${ve}×）`;
-    svg.appendChild(el("text", { x: (left + right) / 2, y: tableBot + 17, "font-size": 12, fill: "#4a443e", "text-anchor": "middle" }, sTxt));
+  if (hasScaleRow && gScale) {
+    renderScaleBar(gScale, tblLeftX, right, tableBot + 15, spanKm, axesW, ve, showScaleBar, showScaleText, th);
   }
   if (svg.__dragCtx && svg.__dragCtx.bubble && svg.__dragCtx.bubble.text) {
     const txt = svg.__dragCtx.bubble.text;
-    const bw = txt.length * 7.6 + 20;
+    const bw = estTextW(txt, 13) + 22;
     const bx = (figW - bw) / 2, by = 8;
-    svg.appendChild(el("rect", { x: bx, y: by, width: bw, height: 24, rx: 4, fill: "rgba(30,30,30,0.88)", "pointer-events": "none" }));
-    svg.appendChild(el("text", { x: figW / 2, y: by + 16.5, "font-size": 13, fill: "#fff", "text-anchor": "middle", "pointer-events": "none" }, txt));
+    gAxes.appendChild(el("rect", { x: bx, y: by, width: bw, height: 24, rx: 4, fill: "rgba(30,30,30,0.88)", "data-ui": "1", "pointer-events": "none" }));
+    gAxes.appendChild(el("text", { x: figW / 2, y: by + 16.5, "font-size": 13, fill: "#fff", "text-anchor": "middle", "data-ui": "1", "pointer-events": "none" }, txt));
   }
   svg.__dragCtx = { chs, B, autoB: Bauto, deltaJ, epsB, left, spanKm, axesW, ext, res, c, ppk: axesW / spanKm, xpx, ypx, terrY, elevAtKm, topY, terrainH,
     dragHint: svg.__dragCtx ? svg.__dragCtx.dragHint : null,
     bubble: svg.__dragCtx ? svg.__dragCtx.bubble : null, deco: DEC };
   if (c.cellSel != null && c.cellSel >= 0 && c.cellSel < nPts) syncCellBarVals(c.cellSel, B, totalKm);
-  if (DEC.faults) renderFaults(svg, DEC, DEC_G);
-  if (DEC.veg) renderVeg(svg, DEC, DEC_G);
-  if (DEC.rivers) renderRivers(svg, DEC, DEC_G);
-  if (DEC.reservoirs) renderReservoirs(svg, DEC, DEC_G);
-  if (DEC.peaks) renderPeaks(svg, DEC, DEC_G);
-  if (DEC.legend) renderLegend(svg, DEC, DEC_G, legY);
-  // 部位判定（字号/字体族范围共用）：轴刻度（图区左外侧）/ 表格 / 图面标注
+  /* --- 按避让优先级依次填充各装饰层（DOM 叠放顺序已由预建语义 <g> 锁定）：水体/山峰/断层登记后，最后排布植被 --- */
+  if (DEC.peaks && gPeaks) renderPeaks(svg, DEC, DEC_G, gPeaks);
+  if (DEC.rivers && gWater) renderRivers(svg, DEC, DEC_G, gWater);
+  if (DEC.reservoirs && gWater) renderReservoirs(svg, DEC, DEC_G, gWater);
+  if (DEC.faults && gFaults) renderFaults(svg, DEC, DEC_G, gFaults);
+  if (DEC.veg && gVeg) renderVeg(svg, DEC, DEC_G, gVeg);
+  if (DEC.legend && gLegend) renderLegend(svg, DEC, DEC_G, legY, gLegend);
+
+  // 部位判定（字号/字体族范围共用）：表格优先（闭口表头栏也归表格），其次左右轴刻度，其余为图面标注
   const scopeOf = (t) => {
     const x = +(t.getAttribute("x") || 0), y = +(t.getAttribute("y") || 0);
     let tx = 0;
     const tr = t.getAttribute("transform");
     if (tr) { const m = tr.match(/translate\(\s*([-\d.]+)/); if (m) tx = +m[1]; }
     const px = x || tx;
-    if (px < left - 4) return "axis";
-    if (y > tableTop) return "tbl";
+    if (y >= tableTop - 2) return "tbl";
+    if (px < left - 4 || px > right + 4) return "axis";
     return "lab";
   };
-  // 整体字号：按应用范围缩放（viewBox 尺寸不变，字号真实缩放；宽高属性保持 1:1 便于导出）
   if (FS !== 1) {
     const fsScope = LAY.fontScaleScope || "all";
     svg.querySelectorAll("[font-size]").forEach(t => {
@@ -4232,7 +4613,6 @@ function renderFigure(res) {
       if (isFinite(v)) t.setAttribute("font-size", (v * FS).toFixed(2));
     });
   }
-  // 字体族：按应用范围分部位设置
   const FF = LAY.fontFamily || "";
   if (FF) {
     const scope = LAY.fontScope || "all";
@@ -6098,44 +6478,54 @@ function pickExportScale(w, h) {
     if (old) old.remove();
     const ov = document.createElement("div");
     ov.className = "ov"; ov.id = "expScale";
-    const opts = [1, 2, 3, 4];
+    const opts = [
+      { k: 1, dpi: 150, tag: "屏幕预览" },
+      { k: 2, dpi: 300, tag: "报告标准" },
+      { k: 3, dpi: 300, tag: "出版高清" },
+      { k: 4, dpi: 600, tag: "期刊印刷" },
+    ];
     ov.innerHTML = `<div class="dlg sm" role="dialog" aria-label="导出分辨率">
-      <div class="dh"><div class="t">选择导出分辨率</div><div class="s">当前图幅 ${w} × ${h} px（矢量源，倍率越高越清晰）</div></div>
-      <div class="db"><div class="pick-grid">${opts.map(k => {
-        const cmW = (w * k / 300 * 2.54).toFixed(1), cmH = (h * k / 300 * 2.54).toFixed(1);
-        return `<button type="button" data-k="${k}" class="pick-btn${k === 3 ? " pri" : ""}"><b>${k}×</b><span>${w * k} × ${h * k} px<br/>300 DPI ≈ ${cmW} × ${cmH} cm</span></button>`;
+      <div class="dh"><div class="t">选择导出分辨率与印刷 DPI</div><div class="s">当前图幅 ${w} × ${h} px（自动写入 PNG 物理 DPI 元数据，拖入 Word/InDesign 按准确尺寸落版）</div></div>
+      <div class="db"><div class="pick-grid">${opts.map(o => {
+        const cmW = (w * o.k / o.dpi * 2.54).toFixed(1), cmH = (h * o.k / o.dpi * 2.54).toFixed(1);
+        return `<button type="button" data-k="${o.k}" data-dpi="${o.dpi}" class="pick-btn${o.k === 3 ? " pri" : ""}"><b>${o.k}× · ${o.dpi} DPI</b><span>${o.tag}<br/>${w * o.k}×${h * o.k} px<br/>≈ ${cmW}×${cmH} cm</span></button>`;
       }).join("")}
       </div></div>
-      <div class="df"><span class="hint">推荐 3× 用于报告/论文插图</span><span class="r"><button type="button" id="expCancel" class="btn">取消</button></span></div>
+      <div class="df"><span class="hint">推荐 3× (300 DPI) 用于报告/论文插图，4× (600 DPI) 用于高精期刊线稿</span><span class="r"><button type="button" id="expCancel" class="btn">取消</button></span></div>
     </div>`;
     document.body.appendChild(ov);
     const done = v => { ov.remove(); resolve(v); };
-    ov.querySelectorAll("button[data-k]").forEach(b => b.onclick = () => done(+b.dataset.k));
+    ov.querySelectorAll("button[data-k]").forEach(b => b.onclick = () => done({ scale: +b.dataset.k, dpi: +b.dataset.dpi }));
     ov.querySelector("#expCancel").onclick = () => done(null);
     ov.addEventListener("mousedown", e => { if (e.target === ov) done(null); });
     ov.addEventListener("keydown", e => { if (e.key === "Escape") done(null); });
     ov.querySelector("button[data-k='3']").focus();
   });
 }
-/* ---------------- 导出前图面体检 ---------------- */
+/* ---------------- 导出前图面体检（覆盖全要素标注碰撞） ---------------- */
 function checkFigurePreflight() {
   const issues = [], svg = $("figure");
   if (!svg || !S.result) return issues;
   const ctx = svg.__dragCtx;
-  // 1. 地名标注碰撞检测
-  const nameEls = [...svg.querySelectorAll('text[data-drag="name"]')];
+  // 1. 全图面标注碰撞检测（地名 + 山峰 + 河流 + 水库）
+  const lblEls = [...svg.querySelectorAll('text[data-drag="name"], text[data-drag="peakLbl"], text[data-drag="riverLbl"], text[data-drag="reservoirLbl"]')];
   const boxes = [];
-  nameEls.forEach(t => {
-    try { const b = t.getBBox(); if (b.width > 0 && b.height > 0) boxes.push({ txt: t.textContent, x1: b.x, y1: b.y, x2: b.x + b.width, y2: b.y + b.height }); } catch (_) {}
+  lblEls.forEach(t => {
+    try {
+      const b = t.getBBox();
+      const grp = `${t.dataset.drag}:${t.dataset.no ?? t.dataset.i ?? ""}`;
+      if (b.width > 0 && b.height > 0) boxes.push({ grp, txt: t.textContent, x1: b.x, y1: b.y, x2: b.x + b.width, y2: b.y + b.height });
+    } catch (_) {}
   });
   let clashN = 0;
   for (let i = 0; i < boxes.length; i++) {
     for (let j = i + 1; j < boxes.length; j++) {
       const a = boxes[i], b = boxes[j];
+      if (a.grp === b.grp) continue;   // 同一要素的上下两行（如河名+水位、山名+海拔）不计为重叠
       if (Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1) > 3 && Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1) > 3) clashN++;
     }
   }
-  if (clashN > 0) issues.push({ level: "warn", msg: `检测到 ${clashN} 处地名标注重叠（可拖动地名或调高顶部留白）` });
+  if (clashN > 0) issues.push({ level: "warn", msg: `检测到 ${clashN} 处图面标注重叠（可拖动地名/山峰/河流标注或调高顶部留白）` });
   // 2. 表格极小压缩字号检测
   if (ctx) {
     const tblTop = ctx.topY + ctx.terrainH + 30;
@@ -6180,13 +6570,74 @@ function confirmPreflight(title) {
     obs.observe(document.body, { childList: true });
   });
 }
+/* IEEE 802.3 CRC32 + PNG pHYs 物理分辨率块注入（使 300/600 DPI PNG 拖入 Word/InDesign 按准确物理厘米落版） */
+const CRC32_TAB = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+function crc32Bytes(arr, start = 0, end = arr.length) {
+  let c = 0xffffffff;
+  for (let i = start; i < end; i++) c = CRC32_TAB[(c ^ arr[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function injectPngDpi(u8, dpi = 300) {
+  if (!(u8 && u8.length > 33 && u8[0] === 137 && u8[1] === 80 && u8[2] === 78 && u8[3] === 71)) return u8;
+  const ppm = Math.max(1, Math.round((+dpi || 300) / 0.0254));
+  const phys = new Uint8Array(21);
+  const pv = new DataView(phys.buffer);
+  pv.setUint32(0, 9, false);
+  phys[4] = 0x70; phys[5] = 0x48; phys[6] = 0x59; phys[7] = 0x73;   // "pHYs"
+  pv.setUint32(8, ppm, false);
+  pv.setUint32(12, ppm, false);
+  phys[16] = 1;                                                     // 单位：米
+  pv.setUint32(17, crc32Bytes(phys, 4, 17), false);
+  const parts = [u8.subarray(0, 8)];
+  let off = 8, inserted = false;
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  while (off + 12 <= u8.length) {
+    const len = dv.getUint32(off, false);
+    const total = 12 + len;
+    if (off + total > u8.length) { parts.push(u8.subarray(off)); break; }
+    const type = String.fromCharCode(u8[off + 4], u8[off + 5], u8[off + 6], u8[off + 7]);
+    if (type !== "pHYs") parts.push(u8.subarray(off, off + total));
+    if (type === "IHDR" && !inserted) { parts.push(phys); inserted = true; }
+    off += total;
+  }
+  const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
+  let pos = 0;
+  for (const p of parts) { out.set(p, pos); pos += p.length; }
+  return out;
+}
+/* SVG 出版级导出：剔除交互元素、声明默认字体栈、将 paint-order 白描边光晕转为双层兼容文字（适配 AI / CorelDRAW / Word） */
 function figureSvgXml(svg) {
   const src = svg.cloneNode(true);
   src.querySelectorAll("[data-ui]").forEach(n => n.remove());
-  src.removeAttribute("style"); src.setAttribute("xmlns", SVGNS);
+  src.removeAttribute("style");
+  src.setAttribute("xmlns", SVGNS);
+  const ff = (S.cfg && S.cfg.layout && S.cfg.layout.fontFamily) || '"Microsoft YaHei", "PingFang SC", "SimSun", sans-serif';
+  src.setAttribute("font-family", ff);
+  src.querySelectorAll('text[paint-order="stroke"]').forEach(t => {
+    const bg = t.cloneNode(true);
+    bg.removeAttribute("paint-order");
+    bg.removeAttribute("data-drag"); bg.removeAttribute("data-no"); bg.removeAttribute("data-i");
+    bg.removeAttribute("pointer-events"); bg.removeAttribute("style");
+    bg.setAttribute("fill", "none");
+    bg.setAttribute("stroke", t.getAttribute("stroke") || "#ffffff");
+    bg.setAttribute("aria-hidden", "true");
+    t.parentNode.insertBefore(bg, t);
+    t.removeAttribute("paint-order");
+    t.removeAttribute("stroke");
+    t.removeAttribute("stroke-width");
+    t.removeAttribute("stroke-linejoin");
+  });
   return '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(src);
 }
-function figureToPngBytes(svg, scale) {
+function figureToPngBytes(svg, scale, dpi = 300) {
   return new Promise((resolve, reject) => {
     const src = svg.cloneNode(true);
     src.querySelectorAll("[data-ui]").forEach(n => n.remove());
@@ -6204,7 +6655,8 @@ function figureToPngBytes(svg, scale) {
       cv.toBlob(async blob => {
         if (!blob) return reject(new Error("PNG 编码失败"));
         const buf = await blob.arrayBuffer();
-        resolve({ bytes: Array.from(new Uint8Array(buf)), w: cv.width, h: cv.height });
+        const u8 = injectPngDpi(new Uint8Array(buf), dpi);
+        resolve({ bytes: Array.from(u8), w: cv.width, h: cv.height, dpi });
       }, "image/png");
     };
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("SVG 渲染失败")); };
@@ -6226,16 +6678,18 @@ async function exportPng() {
   if (!(await confirmPreflight("导出 PNG"))) return;
   const svg = $("figure");
   const w0 = +svg.getAttribute("width"), h0 = +svg.getAttribute("height");
-  const scale = await pickExportScale(w0, h0);
-  if (!scale) return;
+  const picked = await pickExportScale(w0, h0);
+  if (!picked) return;
+  const scale = typeof picked === "object" ? picked.scale : +picked;
+  const dpi = typeof picked === "object" ? picked.dpi : 300;
   try {
     const src = svg.cloneNode(true);                 // 导出不含图面上的交互手柄
     src.querySelectorAll("[data-ui]").forEach(n => n.remove());
-    const { bytes, w, h } = await figureToPngBytes(src, scale);
+    const { bytes, w, h } = await figureToPngBytes(src, scale, dpi);
     const p = await invoke("dlg_save", { title: "导出 PNG", defaultName: "土壤断面图.png", filterName: "PNG 图像", filterExt: "*.png" });
     if (!p) return;
     await invoke("write_bytes_file", { path: p, data: bytes });
-    log(`PNG 已导出: ${p}（${w}×${h} px）`);
+    log(`PNG 已导出: ${p}（${w}×${h} px · ${dpi} DPI）`);
   } catch (e) { log(String(e), "err"); }
 };
 /* SVG 矢量导出：与 PNG 同源（去掉图面上的交互手柄），可再在矢量软件里编辑 */
@@ -6328,9 +6782,9 @@ function buildProjectState() {
 async function applyProject(proj) {
   const pc = proj.cfg || {};
   Object.assign(S.cfg, pc);
-  S.cfg.show = Object.assign({ names: true, elev: true, zones: true, compass: true, axis: true, elevAxis: true, segGuides: false, endTags: true, scaleText: true, soilStrip: false, soilStripExport: false }, pc.show || {});
+  S.cfg.show = Object.assign(defaultShowCfg(), pc.show || {});
   S.cfg.deco = Object.assign(decoDefaults(), pc.deco || {});
-  S.cfg.layout = Object.assign({ figW: 0, terrainH: 440, topPad: 1.22, stripH: 40, rowH: 52, fontScale: 1, fontScaleScope: "all", terrStyle: "soil", terrBandH: 0, terrBandAuto: true, terrLine: "color", terrLineColor: "#2f2b27", fontFamily: "", fontScope: "all", terr1: "#b0a99f", terr2: "#ccc7be", terr3: "#e5e2db", figTitle: "", endLeft: "", endRight: "" }, pc.layout || {});
+  S.cfg.layout = Object.assign(defaultLayoutCfg(), pc.layout || {});
   S.table = proj.table || [];
   if (Array.isArray(proj.profiles) && proj.profiles.length) {
     S.profiles = proj.profiles;

@@ -739,3 +739,17 @@ details.deco-acc .acc-cnt { margin-left: auto; font-size: 10.5px; font-weight: 5
 /* 数据卡片：字段映射的展开由「修改」按钮控制，折叠条自身不重复显示 */
 #advSoilFields > summary { display: none; }
 #profStat { padding-left: 6px; }
+
+/* 出版主题预设分段按钮（版式面板顶部） */
+.theme-seg {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+  padding: 3px; margin: 2px 0 8px;
+  background: var(--panel2); border: 1px solid var(--border2); border-radius: 8px;
+}
+.theme-btn {
+  height: 26px; padding: 0 4px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: var(--text2); font: inherit; font-size: 11.5px; font-weight: 500;
+  cursor: pointer; white-space: nowrap; transition: all .12s;
+}
+.theme-btn:hover { color: var(--accent-dk); background: rgba(164, 92, 42, .06); }
+.theme-btn.on { background: var(--panel); color: var(--accent-dk); border-color: var(--accent); font-weight: 600; box-shadow: var(--shadow-1); }
