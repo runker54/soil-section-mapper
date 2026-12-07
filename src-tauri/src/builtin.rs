@@ -42,19 +42,16 @@ pub fn build(codes: Value, colors: Value) -> Builtin {
             let (tz, cd) = (gs("tz"), gs("code"));
             if !tz.is_empty() && !cd.is_empty() { b.code_by_tz.insert(tz.to_string(), cd.to_string()); }
             let (ts, tsc) = (gs("ts"), gs("ts_code"));
-            if !ts.is_empty() {
-                let next = (b.code_by_ts.len() + 1).to_string();
-                b.code_by_ts.entry(ts.to_string()).or_insert_with(|| if tsc.is_empty() { next } else { tsc.to_string() });
+            if !ts.is_empty() && !tsc.is_empty() {
+                b.code_by_ts.entry(ts.to_string()).or_insert_with(|| tsc.to_string());
             }
             let (yl, ylc) = (gs("yl"), gs("yl_code"));
-            if !yl.is_empty() {
-                let next = (b.code_by_yl.len() + 1).to_string();
-                b.code_by_yl.entry(yl.to_string()).or_insert_with(|| if ylc.is_empty() { next } else { ylc.to_string() });
+            if !yl.is_empty() && !ylc.is_empty() {
+                b.code_by_yl.entry(yl.to_string()).or_insert_with(|| ylc.to_string());
             }
             let (tl, tlc) = (gs("tl"), gs("tl_code"));
-            if !tl.is_empty() {
-                let next = (b.code_by_tl.len() + 1).to_string();
-                b.code_by_tl.entry(tl.to_string()).or_insert_with(|| if tlc.is_empty() { next } else { tlc.to_string() });
+            if !tl.is_empty() && !tlc.is_empty() {
+                b.code_by_tl.entry(tl.to_string()).or_insert_with(|| tlc.to_string());
             }
         }
     }
@@ -112,8 +109,8 @@ impl Builtin {
     pub fn code_of_level(&self, level: &str, tz: &str, ts: &str, yl: &str, tl: &str) -> Option<String> {
         match level {
             "tl" => self.code_by_tl.get(tl).cloned(),
-            "yl" => self.code_by_yl.get(yl).cloned().or_else(|| self.code_by_tl.get(tl).cloned()),
-            "ts" => self.code_by_ts.get(ts).cloned().or_else(|| self.code_by_yl.get(yl).cloned()),
+            "yl" => self.code_by_yl.get(yl).cloned(),
+            "ts" => self.code_by_ts.get(ts).cloned(),
             _ => self.code_by_tz.get(tz).cloned(),
         }
     }

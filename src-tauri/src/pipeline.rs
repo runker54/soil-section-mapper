@@ -354,49 +354,67 @@ pub fn wind8(az: f64) -> &'static str {
     WIND8[idx]
 }
 
-pub fn transform_xy(g: &Gdal, from: Option<i32>, to: Option<i32>, pts: &mut [(f64, f64)]) -> Result<(), String> {
-    let (f, t) = match (from, to) {
-        (Some(a), Some(b)) if a == b => return Ok(()),
-        (Some(a), Some(b)) => (a, b),
-        _ => return Ok(()), // 任一侧未知则假定同坐标系
-    };
+/// 通用坐标变换：优先 EPSG，缺 EPSG 时使用 WKT；两侧同 EPSG 或任一侧缺失定义则原样返回
+pub fn transform_xy_crs(
+    g: &Gdal,
+    from: Option<i32>, from_wkt: &str,
+    to: Option<i32>, to_wkt: &str,
+    pts: &mut [(f64, f64)],
+) -> Result<(), String> {
+    if pts.is_empty() { return Ok(()); }
+    if from.is_some() && from == to { return Ok(()); }
+    if from.is_none() && from_wkt.trim().is_empty() { return Ok(()); }
+    if to.is_none() && to_wkt.trim().is_empty() { return Ok(()); }
+    if from.is_none() && to.is_none() && from_wkt.trim() == to_wkt.trim() { return Ok(()); }
     unsafe {
-        let src = (g.f.osr_new_srs)(std::ptr::null());
-        if (g.f.osr_import_from_epsg)(src, f) != 0 {
-            (g.f.osr_destroy_srs)(src);
-            return Err(format!("无效 EPSG: {}", f));
-        }
-        (g.f.osr_set_axis_mapping)(src, OAMS_TRADITIONAL_GIS_ORDER);
-        let dst = (g.f.osr_new_srs)(std::ptr::null());
-        if (g.f.osr_import_from_epsg)(dst, t) != 0 {
-            (g.f.osr_destroy_srs)(src);
-            (g.f.osr_destroy_srs)(dst);
-            return Err(format!("无效 EPSG: {}", t));
-        }
-        (g.f.osr_set_axis_mapping)(dst, OAMS_TRADITIONAL_GIS_ORDER);
+        let build_srs = |ep: Option<i32>, wkt: &str| -> Result<*mut std::ffi::c_void, String> {
+            let srs = (g.f.osr_new_srs)(std::ptr::null());
+            if let Some(e) = ep {
+                if (g.f.osr_import_from_epsg)(srs, e) != 0 {
+                    (g.f.osr_destroy_srs)(srs);
+                    return Err(format!("无效 EPSG: {}", e));
+                }
+            } else {
+                let mut wp = wkt.as_bytes().to_vec();
+                wp.push(0);
+                if (g.f.osr_set_from_user_input)(srs, wp.as_ptr()) != 0 {
+                    (g.f.osr_destroy_srs)(srs);
+                    return Err("坐标系 WKT 无法解析".into());
+                }
+            }
+            (g.f.osr_set_axis_mapping)(srs, OAMS_TRADITIONAL_GIS_ORDER);
+            Ok(srs)
+        };
+        let src = build_srs(from, from_wkt)?;
+        let dst = match build_srs(to, to_wkt) {
+            Ok(d) => d,
+            Err(e) => { (g.f.osr_destroy_srs)(src); return Err(e); }
+        };
         let ct = (g.f.oct_new_ct)(src, dst);
-        if ct.is_null() {
-            (g.f.osr_destroy_srs)(src);
-            (g.f.osr_destroy_srs)(dst);
-            return Err("创建坐标变换失败".into());
-        }
-        let n = pts.len();
-        let mut xs: Vec<f64> = pts.iter().map(|p| p.0).collect();
-        let mut ys: Vec<f64> = pts.iter().map(|p| p.1).collect();
-        let mut zs: Vec<f64> = vec![0.0; n];
-        let ok = (g.f.oct_transform)(ct, n as i32, xs.as_mut_ptr(), ys.as_mut_ptr(), zs.as_mut_ptr());
-        (g.f.oct_destroy_ct)(ct);
+        let res = if ct.is_null() {
+            Err("创建坐标变换失败".into())
+        } else {
+            let n = pts.len();
+            let mut xs: Vec<f64> = pts.iter().map(|p| p.0).collect();
+            let mut ys: Vec<f64> = pts.iter().map(|p| p.1).collect();
+            let mut zs: Vec<f64> = vec![0.0; n];
+            let ok = (g.f.oct_transform)(ct, n as i32, xs.as_mut_ptr(), ys.as_mut_ptr(), zs.as_mut_ptr());
+            (g.f.oct_destroy_ct)(ct);
+            if ok != 0 {
+                for (i, p) in pts.iter_mut().enumerate() { *p = (xs[i], ys[i]); }
+                Ok(())
+            } else {
+                Err("坐标变换执行失败".into())
+            }
+        };
         (g.f.osr_destroy_srs)(src);
         (g.f.osr_destroy_srs)(dst);
-        if ok != 0 {
-            for (i, p) in pts.iter_mut().enumerate() {
-                *p = (xs[i], ys[i]);
-            }
-            Ok(())
-        } else {
-            Err(format!("坐标变换执行失败: EPSG:{} -> EPSG:{}", f, t))
-        }
+        res
     }
+}
+
+pub fn transform_xy(g: &Gdal, from: Option<i32>, to: Option<i32>, pts: &mut [(f64, f64)]) -> Result<(), String> {
+    transform_xy_crs(g, from, "", to, "", pts)
 }
 
 /// 按源坐标系 WKT 定义 → EPSG 目标变换（图层有坐标系定义但无 EPSG 码时使用）
@@ -527,8 +545,8 @@ pub fn soil_at(soil: &VectorSrc, gx: f64, gy: f64) -> Option<(String, String, St
     }
 }
 
-/// 精确点选（无 500m 邻近兜底）：空间索引 + 包络 + 点包含，地图信息卡用
-pub fn soil_at_exact(soil: &VectorSrc, gx: f64, gy: f64) -> Option<(String, String, String, String)> {
+/// 精确点选（无 500m 邻近兜底），返回 (TL, YL, TS, TZ, ADMIN, LITH, GEO)
+pub fn soil_at_exact_full(soil: &VectorSrc, gx: f64, gy: f64) -> Option<(String, String, String, String, String, String, String)> {
     let g = get().ok()?;
     unsafe {
         let pt = (g.f.ogr_g_create_geometry)(WKB_POINT);
@@ -539,9 +557,14 @@ pub fn soil_at_exact(soil: &VectorSrc, gx: f64, gy: f64) -> Option<(String, Stri
         hit.map(|fi| {
             let f = &soil.feats[fi];
             let get = |k: &str| f.attrs.get(k).cloned().unwrap_or_default();
-            (get("TL"), get("YL"), get("TS"), get("TZ"))
+            (get("TL"), get("YL"), get("TS"), get("TZ"), get("ADMIN"), get("LITH"), get("GEO"))
         })
     }
+}
+
+/// 精确点选（无 500m 邻近兜底）：空间索引 + 包络 + 点包含，地图信息卡用
+pub fn soil_at_exact(soil: &VectorSrc, gx: f64, gy: f64) -> Option<(String, String, String, String)> {
+    soil_at_exact_full(soil, gx, gy).map(|(tl, yl, ts, tz, _, _, _)| (tl, yl, ts, tz))
 }
 
 pub fn attr_by_field(f: &Feat, field: &str) -> String {

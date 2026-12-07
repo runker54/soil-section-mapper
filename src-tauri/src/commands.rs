@@ -44,6 +44,67 @@ fn i_opt(v: &Value, k: &str) -> Option<i64> {
     v.get(k).and_then(|x| x.as_i64())
 }
 
+/// 平面几何类型码（兼容旧式 0x8000000X 与 ISO 1000/2000/3000 编码）：
+/// 1=Point, 2=LineString, 3=Polygon, 4=MultiPoint, 5=MultiLineString
+fn flat_geom_type(g: &crate::gdal_ffi::Gdal, geom: crate::gdal_ffi::HGeom) -> u32 {
+    if geom.is_null() { return 0; }
+    let gt = unsafe { (g.f.ogr_g_get_geometry_type)(geom) } as u32;
+    (gt & 0x0FFF_FFFF) % 1000
+}
+
+/// 仅提取点几何坐标（过滤线/面幽灵要素，兼容 MultiPoint）
+fn point_xy_of(g: &crate::gdal_ffi::Gdal, geom: crate::gdal_ffi::HGeom) -> Option<(f64, f64)> {
+    let ft = flat_geom_type(g, geom);
+    unsafe {
+        if ft == 1 {
+            if (g.f.ogr_g_get_point_count)(geom) > 0 {
+                return Some(((g.f.ogr_g_get_x)(geom, 0), (g.f.ogr_g_get_y)(geom, 0)));
+            }
+        } else if ft == 4 {
+            let n = (g.f.ogr_g_get_geometry_count)(geom);
+            for i in 0..n {
+                let sub = (g.f.ogr_g_get_geometry_ref)(geom, i);
+                if !sub.is_null() && (g.f.ogr_g_get_point_count)(sub) > 0 {
+                    return Some(((g.f.ogr_g_get_x)(sub, 0), (g.f.ogr_g_get_y)(sub, 0)));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 仅判定线几何（LineString / MultiLineString）
+fn is_line_geom(g: &crate::gdal_ffi::Gdal, geom: crate::gdal_ffi::HGeom) -> bool {
+    let ft = flat_geom_type(g, geom);
+    ft == 2 || ft == 5
+}
+
+/// 解析点编号：兼容纯数字（"1"）以及旧版导出的带前缀编号（"点1" / "地点1" / "P1"）
+fn parse_point_no(raw: &str) -> Option<i64> {
+    let s0 = raw.trim();
+    if s0.is_empty() { return None; }
+    if let Ok(n) = s0.parse::<i64>() { return Some(n); }
+    for pfx in ["地点", "点", "P", "p", "#"] {
+        if let Some(rest) = s0.strip_prefix(pfx) {
+            if let Ok(n) = rest.trim().parse::<i64>() { return Some(n); }
+        }
+    }
+    None
+}
+
+/// 地图点要素显示名优选：优先取地名/名称类字段，避免倒序取到编号或面积字段
+fn pick_point_label(fields: &[String], attrs: &std::collections::HashMap<String, String>) -> String {
+    for k in ["地名", "地点名称", "名称", "点名", "NAME", "name", "Name", "名字"] {
+        if let Some(v) = attrs.get(k) {
+            let t = v.trim();
+            if !t.is_empty() { return t.to_string(); }
+        }
+    }
+    fields.iter()
+        .find_map(|fd| attrs.get(fd).map(|v| v.trim()).filter(|v| !v.is_empty()).map(|v| v.to_string()))
+        .unwrap_or_default()
+}
+
 #[tauri::command]
 pub fn gdal_init(dir: String) -> Result<Value, String> {
     let g = gdal_ffi::init(&dir)?;
@@ -102,10 +163,26 @@ fn build_county(soil: &VectorSrc, base: &crate::builtin::Builtin) -> crate::buil
     }
     let mut ts_agg: HashMap<(String, String), f64> = HashMap::new();
     let mut yl_agg: HashMap<(String, String), f64> = HashMap::new();
+    let base_by_tz: HashMap<String, (String, String)> = base.codes.as_array().map(|a| {
+        a.iter().filter_map(|r| {
+            let tz = r.get("tz").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if tz.is_empty() { return None; }
+            let yl = r.get("yl").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let ts = r.get("ts").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            Some((tz.to_string(), (yl, ts)))
+        }).collect()
+    }).unwrap_or_default();
     for f in soil.feats.iter() {
         let tl = f.attrs.get("TL").cloned().unwrap_or_default();
-        let yl = f.attrs.get("YL").cloned().unwrap_or_default();
-        let ts = f.attrs.get("TS").cloned().unwrap_or_default();
+        let tz = f.attrs.get("TZ").cloned().unwrap_or_default();
+        let mut yl = f.attrs.get("YL").cloned().unwrap_or_default();
+        let mut ts = f.attrs.get("TS").cloned().unwrap_or_default();
+        if (yl.is_empty() || ts.is_empty()) && !tz.is_empty() {
+            if let Some((byl, bts)) = base_by_tz.get(&tz) {
+                if yl.is_empty() { yl = byl.clone(); }
+                if ts.is_empty() { ts = bts.clone(); }
+            }
+        }
         let area: f64 = f.attrs.get("MJ_M2").and_then(|v| v.trim().parse().ok()).unwrap_or(0.0);
         if !ts.is_empty() { *ts_agg.entry((tl.clone(), ts)).or_insert(0.0) += area; }
         if !yl.is_empty() { *yl_agg.entry((tl.clone(), yl)).or_insert(0.0) += area; }
@@ -237,6 +314,7 @@ pub fn use_line_impl(st: &mut AppState, path: &str, layer: &str) -> Result<Value
     let g = get()?;
     let mut lines = Vec::new();
     for (i, f) in src.feats.iter().enumerate() {
+        if !is_line_geom(g, f.geom) { continue; }
         let mut len_m = if f.geom.is_null() { 0.0 } else {
             unsafe {
                 let direct = (g.f.ogr_g_length)(f.geom);
@@ -355,23 +433,23 @@ pub fn soil_query_impl(st: &AppState, x: f64, y: f64, epsg: Option<i32>) -> Resu
         let mut p = vec![(x, y)];
         let src = epsg.or(Some(4326));
         let dst = soil.epsg;
-        if (src != dst) && transform_xy(g, src, dst, &mut p).is_ok() { (p[0].0, p[0].1) } else { (p[0].0, p[0].1) }
+        if transform_xy_crs(g, src, "", dst, &soil.wkt, &mut p).is_ok() { (p[0].0, p[0].1) } else { (p[0].0, p[0].1) }
     };
-    let (tl, yl, ts, tz) = match soil_at_exact(soil, x, y) {
+    let (tl, yl, ts, tz, admin, lith, geo) = match soil_at_exact_full(soil, x, y) {
         Some(v) => v,
-        None => (String::new(), String::new(), String::new(), String::new()),
+        None => (String::new(), String::new(), String::new(), String::new(), String::new(), String::new(), String::new()),
     };
     let mut elev = None;
     if let Some(dem) = st.dem.as_ref() {
         let mut p = vec![(x, y)];
-        let soil_epsg: Option<i32> = soil.epsg;
-        if transform_xy(g, soil_epsg, dem.epsg, &mut p).is_ok() {
+        if transform_xy_crs(g, soil.epsg, &soil.wkt, dem.epsg, &dem.wkt, &mut p).is_ok() {
             elev = dem_sample(dem, p[0].0, p[0].1);
         }
     }
     Ok(json!({
         "found": !tl.is_empty() || !tz.is_empty(),
         "tl": tl, "yl": yl, "ts": ts, "tz": tz,
+        "admin": admin, "lith": lith, "geo": geo,
         "elev": elev,
     }))
 }
@@ -408,30 +486,35 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
     let use_custom = req.get("use_custom").and_then(|v| v.as_bool()).unwrap_or(false);
 
     // ---- 线来源：自定义绘制线 或 图层线 ----
-    let (mut parts, mut line_epsg): (Vec<Vec<(f64, f64)>>, Option<i32>) = if use_custom {
+    let (mut parts, mut line_epsg, mut line_wkt): (Vec<Vec<(f64, f64)>>, Option<i32>, String) = if use_custom {
         let c = st.custom_line.as_ref().ok_or("尚未在地图工作台绘制断面线")?;
         let parts = c.0.clone();
         if parts.is_empty() || parts.iter().any(|p| p.len() < 2) {
             return Err("绘制的断面线点数不足".into());
         }
-        (parts, Some(c.1))
+        (parts, Some(c.1), String::new())
     } else {
         let line_src = st.line_src.as_ref().ok_or("未加载断面线")?;
         let line_feat = line_src.feats.get(line_index).ok_or("断面线索引无效")?;
         if line_feat.geom.is_null() {
             return Err("断面线几何为空".into());
         }
-        (line_parts(line_feat.geom), line_src.epsg)
+        (line_parts(line_feat.geom), line_src.epsg, line_src.wkt.clone())
     };
-    // 导入线若为地理坐标（4326/4490）→ 先转 CGCS2000 三度带米制（与自绘线 geo_to_metric 一致），
-    // 保证里程/加密/外延在米制下计算正确（否则度数被当米，总长≈0）
+    // 导入线若为地理坐标（4326/4490）→ 合并所有部件质心统一选一个 CGCS2000 三度带米制，避免 MultiLineString 跨带分裂
     if !use_custom {
         if let Some(epsg) = line_epsg {
             if epsg == 4326 || epsg == 4490 {
-                for p in parts.iter_mut() {
-                    if let Ok(target) = geo_to_metric(g, p, epsg) {
-                        line_epsg = Some(target);
+                let all_lon: Vec<f64> = parts.iter().flatten().map(|p| p.0).collect();
+                if !all_lon.is_empty() {
+                    let mean_lon = all_lon.iter().sum::<f64>() / all_lon.len() as f64;
+                    let z = ((mean_lon - 75.0) / 3.0).round().clamp(0.0, 20.0) as i32;
+                    let target = 4534 + z;
+                    for p in parts.iter_mut() {
+                        transform_xy(g, Some(epsg), Some(target), p)?;
                     }
+                    line_epsg = Some(target);
+                    line_wkt.clear();
                 }
             }
         }
@@ -483,7 +566,7 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
     }
     let mut stations = stations_x;
     let mut dem_pts: Vec<(f64, f64)> = stations.iter().map(|(_, x, y)| (*x, *y)).collect();
-    transform_xy(g, line_epsg, dem.epsg, &mut dem_pts)?;
+    transform_xy_crs(g, line_epsg, &line_wkt, dem.epsg, &dem.wkt, &mut dem_pts)?;
 
     // 延伸收缩：延伸点须落在 DEM 有效范围内（出界点采不到高程，用上一值会产生水平假平线）。
     // 从原始线端向外逐点检测，遇到首个无效点即截断（连续有效前缀），两端对称取 min（前端 xpx 左右对称）。
@@ -504,11 +587,13 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
     }
     let n_ext = k_eff;
 
+    let raw_elev: Vec<Option<f64>> = dem_pts.iter().map(|p| dem_sample(dem, p.0, p.1)).collect();
+    let first_valid = raw_elev.iter().flatten().copied().next().unwrap_or(0.0);
     let mut elev: Vec<f64> = Vec::with_capacity(stations.len());
-    for p in &dem_pts {
-        match dem_sample(dem, p.0, p.1) {
-            Some(v) => elev.push(v),
-            None => elev.push(*elev.last().unwrap_or(&0.0)),
+    for v in raw_elev {
+        match v {
+            Some(e) => elev.push(e),
+            None => elev.push(*elev.last().unwrap_or(&first_valid)),
         }
     }
     let smooth_half = match tol_m { Some(t) => (t.max(0.0) / step).round() as usize, None => 2 };   // 半宽（采样点数）
@@ -579,21 +664,22 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
         ).collect()).ok_or("尚未在地图工作台布点")?
     } else {
         let point_src = st.point_src.as_ref().ok_or("未加载断面点")?;
-        point_src.feats.iter().filter(|pf| !pf.geom.is_null()).enumerate().map(|(i, pf)| {
+        point_src.feats.iter().enumerate().filter_map(|(i, pf)| {
+            let (px, py) = point_xy_of(g, pf.geom)?;   // 过滤混在同文件里的线/面几何，防止幽灵点
             let keep = if fmode == "field" {
                 pf.attrs.get(&ffield).cloned().unwrap_or_default() == fvalue
             } else { true };
-            RawPt {
-                x: unsafe { (g.f.ogr_g_get_x)(pf.geom, 0) },
-                y: unsafe { (g.f.ogr_g_get_y)(pf.geom, 0) },
+            Some(RawPt {
+                x: px,
+                y: py,
                 name: if name_field.is_empty() { String::new() } else {
                     pf.attrs.get(&name_field).cloned().unwrap_or_default()
                 },
-                no: pf.attrs.get(&no_field).and_then(|v| v.trim().parse::<i64>().ok()).or(Some(i as i64)),
+                no: pf.attrs.get(&no_field).and_then(|v| parse_point_no(v)).or(Some(i as i64 + 1)),
                 keep,
                 admin: pf.attrs.get("ADMIN").cloned().unwrap_or_default(),
                 lith: pf.attrs.get("LITH").cloned().unwrap_or_default(),
-            }
+            })
         }).collect()
     };
 
@@ -604,38 +690,41 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
         xy: Option<(f64, f64)>,   // WGS84 经纬度（地图「断面核对」定位断面点用）
     }
     let mut members: Vec<MPt> = Vec::new();
+    let mut used_nos: std::collections::HashSet<i64> = std::collections::HashSet::new();
+    let mut next_auto_no: i64 = 1;
     for (i, rp) in raw_points.iter().enumerate() {
         if !rp.keep { continue; }
-        if fmode == "field" && !use_custom {
-            // 字段过滤已在 keep 中处理
-        }
         let mut arr = [(rp.x, rp.y)];
-        // 点 CRS -> 线 CRS
-        if use_custom {
-            // 自定义点与线同 CRS，无需变换
-        } else {
+        // 点 CRS -> 线 CRS（兼容 WKT-only 图层）
+        if !use_custom {
             let psrc = st.point_src.as_ref().unwrap();
-            transform_xy(g, psrc.epsg, line_epsg, &mut arr)?;
+            transform_xy_crs(g, psrc.epsg, &psrc.wkt, line_epsg, &line_wkt, &mut arr)?;
         }
         let (px, py) = arr[0];
         let (d, ch0) = project_chainage(&parts, px, py);
         // 里程钳制：加密线总长因采样取整略短于几何真长，避免端点被挤出图外
         let ch = ch0.clamp(0.0, total);
         if fmode != "field" && d > max_dist { continue; }
-        // 点已转至线 CRS（米制，导入线可能 4326->三度带），土壤/DEM 查询均以线 CRS 为基准；
-        // 若仍用 point_src 原始 epsg 变换米制坐标，tmerc 会报 Invalid latitude
+        // 点已转至线 CRS，土壤/DEM 查询均以线 CRS（含 WKT）为基准
         let pt_epsg = line_epsg;
         let mut sp = [(px, py)];
-        transform_xy(g, pt_epsg, soil_src.epsg, &mut sp)?;
+        transform_xy_crs(g, pt_epsg, &line_wkt, soil_src.epsg, &soil_src.wkt, &mut sp)?;
         let (tl, yl, ts, tz, pgeo) = soil_at(soil_src, sp[0].0, sp[0].1)
             .unwrap_or((String::new(), String::new(), String::new(), String::new(), String::new()));
         // 点 CRS -> DEM CRS 取高程
         let mut dp = [(px, py)];
-        transform_xy(g, pt_epsg, dem.epsg, &mut dp)?;
+        transform_xy_crs(g, pt_epsg, &line_wkt, dem.epsg, &dem.wkt, &mut dp)?;
         let elev = dem_sample(dem, dp[0].0, dp[0].1);
-        let xy = wgs84_of(g, pt_epsg, (px, py));
+        let xy = wgs84_of_crs(g, pt_epsg, &line_wkt, (px, py));
 
-        let no = rp.no.unwrap_or(i as i64 + 1);
+        // 保证断面点编号严格唯一：重复编号自动顺延，杜绝覆盖与表格串行
+        let mut no = rp.no.unwrap_or(i as i64 + 1);
+        if !used_nos.insert(no) {
+            while used_nos.contains(&next_auto_no) { next_auto_no += 1; }
+            no = next_auto_no;
+            used_nos.insert(no);
+        }
+        if no >= next_auto_no { next_auto_no = no + 1; }
         let name = rp.name.clone();
         let bl = scheme_tbl;
         let code = bl.code_of_level(color_level, &tz, &ts, &yl, &tl).unwrap_or_default();
@@ -664,14 +753,18 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
             let name = s(r, "name");
             if !name.is_empty() { mm.name = name; }
             if let Some(e) = f_opt(r, "elev") { mm.elev = Some(e); }
-            // 改了里程 = 点沿线挪到新位置：地图上的点跟着走（仍停在原坐标会与图面里程对不上）
+            // 仅当用户手工改过里程（ch_manual!=false）时覆盖几何投影里程，避免导入模式切换定向(flip)时把未改里程的点镜像翻转
+            let apply_ch = r.get("ch_manual").and_then(|v| v.as_bool()).unwrap_or(true);
             let ch0 = mm.ch;
-            if let Some(c) = f_opt(r, "ch_km") { mm.ch = to_orig(c * 1000.0).clamp(0.0, total); }
-            if (mm.ch - ch0).abs() > 0.5 {
-                mm.xy = wgs84_of(g, line_epsg, point_at_chainage(&parts, mm.ch));
+            if apply_ch {
+                if let Some(c) = f_opt(r, "ch_km") { mm.ch = to_orig(c * 1000.0).clamp(0.0, total); }
+                if (mm.ch - ch0).abs() > 0.5 {
+                    mm.xy = wgs84_of_crs(g, line_epsg, &line_wkt, point_at_chainage(&parts, mm.ch));
+                }
             }
+            let code_manual = r.get("code_manual").and_then(|v| v.as_bool()).unwrap_or(true);
             let code = s(r, "code");
-            if !code.is_empty() { mm.code = code; }
+            if code_manual && !code.is_empty() { mm.code = code; }
             let (tz, ts, yl, tl) = (s(r, "tz"), s(r, "ts"), s(r, "yl"), s(r, "tl"));
             if !tz.is_empty() || !ts.is_empty() || !yl.is_empty() || !tl.is_empty() {
                 if !tz.is_empty() { mm.tz = tz; }
@@ -679,7 +772,7 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
                 if !yl.is_empty() { mm.yl = yl; }
                 if !tl.is_empty() { mm.tl = tl; }
                 mm.color = scheme_tbl.color_of_level(color_level, &mm.tz, &mm.ts, &mm.yl, &mm.tl);
-                if s(r, "code").is_empty() {
+                if !code_manual || s(r, "code").is_empty() {
                     if let Some(c) = scheme_tbl.code_of_level(color_level, &mm.tz, &mm.ts, &mm.yl, &mm.tl) { mm.code = c; }
                 }
             }
@@ -706,7 +799,7 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
                 tl: tl_v, yl: yl_v, ts: ts_v, tz,
                 admin: s(r, "admin"), lith: s(r, "lith"), geo: s(r, "geo"),
                 // 新增行只有里程没有坐标：按线上里程补出位置，供地图定位
-                xy: wgs84_of(g, line_epsg, point_at_chainage(&parts, ch_new)),
+                xy: wgs84_of_crs(g, line_epsg, &line_wkt, point_at_chainage(&parts, ch_new)),
             });
         }
         members = kept;
@@ -797,7 +890,7 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
             }
             let mut spts: Vec<(f64, f64)> = idxs.iter().map(|&i| dem_pts[i]).collect();
             let skms: Vec<f64> = idxs.iter().map(|&i| (ch_arr[i] / 1000.0).clamp(0.0, total / 1000.0)).collect();
-            if transform_xy(g, dem.epsg, soil_src.epsg, &mut spts).is_ok() {
+            if transform_xy_crs(g, dem.epsg, &dem.wkt, soil_src.epsg, &soil_src.wkt, &mut spts).is_ok() {
                 struct Run { a: f64, b: f64, tl: String, yl: String, ts: String, tz: String, code: String, color: String }
                 let mut runs: Vec<Run> = Vec::new();
                 let total_km = total / 1000.0;
@@ -973,11 +1066,11 @@ fn infer_geomorph(tl: &str, ts: &str, tz: &str, lith: &str, e_p: f64, emin: f64,
     format!("{}{}", pre, base)
 }
 
-/// 线 CRS 坐标 → WGS84 经纬度（地图定位断面点用）；线 CRS 未知或变换失败返回 None
-fn wgs84_of(g: &crate::gdal_ffi::Gdal, epsg: Option<i32>, p: (f64, f64)) -> Option<(f64, f64)> {
-    epsg?;
+/// 线 CRS（含 WKT）坐标 → WGS84 经纬度（地图定位断面点用）；线 CRS 未知或变换失败返回 None
+fn wgs84_of_crs(g: &crate::gdal_ffi::Gdal, epsg: Option<i32>, wkt: &str, p: (f64, f64)) -> Option<(f64, f64)> {
+    if epsg.is_none() && wkt.trim().is_empty() { return None; }
     let mut a = [p];
-    transform_xy(g, epsg, Some(4326), &mut a).ok()?;
+    transform_xy_crs(g, epsg, wkt, Some(4326), "", &mut a).ok()?;
     Some(a[0])
 }
 
@@ -1022,13 +1115,22 @@ pub async fn set_custom_points(state: State<'_, SharedState>, mut pts: Vec<(f64,
         return Ok(json!({ "count": 0 }));
     }
     let g = get()?;
-    let epsg = geo_to_metric(&g, &mut pts, epsg)?;
+    // 若已存在自绘断面线，强制投影到与断面线相同的三度带 EPSG，避免跨 3° 分带边界偏移 ~300 km
+    let line_epsg = state.lock().unwrap().custom_line.as_ref().map(|c| c.1);
+    let target_epsg = if let Some(le) = line_epsg {
+        if epsg != le {
+            transform_xy(&g, Some(epsg), Some(le), &mut pts)?;
+        }
+        le
+    } else {
+        geo_to_metric(&g, &mut pts, epsg)?
+    };
     let v: Vec<(f64, f64, String)> = pts.into_iter().enumerate()
         .map(|(i, (x, y))| (x, y, names.get(i).cloned().unwrap_or_else(|| format!("地点{}", i + 1))))
         .collect();
     let n = v.len();
     state.lock().unwrap().custom_points = Some(v);
-    Ok(json!({"count": n, "epsg": epsg}))
+    Ok(json!({"count": n, "epsg": target_epsg}))
 }
 
 #[tauri::command]
@@ -1102,7 +1204,7 @@ pub fn map_overview_impl(st: &AppState, grid_w: Option<u32>) -> Result<Value, St
                 let mut pts: Vec<(f64, f64)> = Vec::new();
                 for part in line_parts(f.geom) {
                     let mut seg = part.clone();
-                    transform_xy(g, ls.epsg, Some(4326), &mut seg).ok();
+                    transform_xy_crs(g, ls.epsg, &ls.wkt, Some(4326), "", &mut seg).ok();
                     pts.extend(seg);
                 }
                 lines_arr.push(pts);
@@ -1111,12 +1213,10 @@ pub fn map_overview_impl(st: &AppState, grid_w: Option<u32>) -> Result<Value, St
         let mut pts_arr: Vec<(f64, f64, String)> = Vec::new();
         if let Some(ps) = st.point_src.as_ref() {
             for f in ps.feats.iter() {
-                if f.geom.is_null() { continue; }
-                let mut arr = [((g.f.ogr_g_get_x)(f.geom, 0), (g.f.ogr_g_get_y)(f.geom, 0))];
-                transform_xy(g, ps.epsg, Some(4326), &mut arr).ok();
-                let nm = ps.fields.iter().rev()
-                    .find_map(|fd| f.attrs.get(fd).filter(|v| !v.is_empty()).cloned())
-                    .unwrap_or_default();
+                let Some((px, py)) = point_xy_of(g, f.geom) else { continue };
+                let mut arr = [(px, py)];
+                transform_xy_crs(g, ps.epsg, &ps.wkt, Some(4326), "", &mut arr).ok();
+                let nm = pick_point_label(&ps.fields, &f.attrs);
                 pts_arr.push((arr[0].0, arr[0].1, nm));
             }
         }
@@ -1223,20 +1323,29 @@ pub async fn export_shp(base_path: String, name: String,
     if line.len() < 2 && points.is_empty() {
         return Err("无可导出的断面线/点".into());
     }
-    let base = base_path.trim_end_matches(".shp").to_string();
+    let base = if base_path.to_ascii_lowercase().ends_with(".shp") {
+        base_path[..base_path.len() - 4].to_string()
+    } else {
+        base_path.clone()
+    };
     if let Some(dir) = std::path::Path::new(&base).parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     unsafe {
-        let drv = (g.f.ogr_get_driver_by_name)(b"ESRI Shapefile ".as_ptr());
+        let drv = (g.f.ogr_get_driver_by_name)(b"ESRI Shapefile\0".as_ptr());
         if drv.is_null() { return Err("GDAL 未提供 ESRI Shapefile 驱动".into()); }
         let srs = (g.f.osr_new_srs)(std::ptr::null());
         (g.f.osr_import_from_epsg)(srs, 4326);
         (g.f.osr_set_axis_mapping)(srs, 0);
-        let enc = b"ENCODING=UTF-8 ";
+        let enc = b"ENCODING=UTF-8\0";
         let opts: [*const u8; 2] = [enc.as_ptr(), std::ptr::null()];
         let mut wrote: Vec<String> = Vec::new();
         let write_layer = |pth: &str, lname: &str, wkb: u32, fields: &[&str], feats: &[(Vec<(f64, f64)>, Vec<String>)]| -> Result<(), String> {
+            // 覆盖同名 SHP 前先清理旧伴生文件，防止 GDAL 拒绝覆写或残留旧字段
+            let stem = pth.trim_end_matches(".shp");
+            for ext in ["shp", "shx", "dbf", "prj", "cpg"] {
+                let _ = std::fs::remove_file(format!("{}.{}", stem, ext));
+            }
             let path_c = CString::new(pth.to_string()).map_err(|_| "路径含非法字符".to_string())?;
             let ds = (g.f.ogr_dr_create_ds)(drv, path_c.as_ptr() as *const u8, std::ptr::null());
             if ds.is_null() { return Err(format!("创建 SHP 失败: {}", g.last_error())); }
@@ -1275,7 +1384,7 @@ pub async fn export_shp(base_path: String, name: String,
         if !points.is_empty() {
             let pth = format!("{}-断面点.shp", base);
             let feats: Vec<(Vec<(f64, f64)>, Vec<String>)> = points.iter().enumerate()
-                .map(|(i, (x, y, nm))| (vec![(*x, *y)], vec![name.clone(), format!("点{}", i + 1), nm.clone()]))
+                .map(|(i, (x, y, nm))| (vec![(*x, *y)], vec![name.clone(), (i + 1).to_string(), nm.clone()]))
                 .collect();
             write_layer(&pth, "point", WKB_POINT, &["profile", "no", "name"], &feats)?;
             wrote.push(pth);
@@ -1371,21 +1480,20 @@ pub async fn layer_geojson(state: State<'_, SharedState>, kind: String) -> Resul
                     }
                 }
             } else {
-                let (x, y) = ((g.f.ogr_g_get_x)(f.geom, 0), (g.f.ogr_g_get_y)(f.geom, 0));
-                let nm = src.fields.iter().rev()
-                    .find_map(|fd| f.attrs.get(fd).filter(|v| !v.is_empty()).cloned())
-                    .unwrap_or_default();
-                pts.push((x, y, nm));
+                if let Some((x, y)) = point_xy_of(g, f.geom) {
+                    let nm = pick_point_label(&src.fields, &f.attrs);
+                    pts.push((x, y, nm));
+                }
             }
         }
     }
     if kind == "line" {
         for seg in lines.iter_mut() {
-            let _ = transform_xy(g, src.epsg, Some(4326), seg);
+            let _ = transform_xy_crs(g, src.epsg, &src.wkt, Some(4326), "", seg);
         }
     } else {
         let mut p2: Vec<(f64, f64)> = pts.iter().map(|p| (p.0, p.1)).collect();
-        let _ = transform_xy(g, src.epsg, Some(4326), &mut p2);
+        let _ = transform_xy_crs(g, src.epsg, &src.wkt, Some(4326), "", &mut p2);
         for (i, p) in pts.iter_mut().enumerate() { p.0 = p2[i].0; p.1 = p2[i].1; }
     }
     Ok(json!({ "lines": lines, "points": pts }))

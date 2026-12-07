@@ -535,11 +535,13 @@ async function useLayerNow(kind) {
   const src = S[kind]; const cfg = S.cfg;
   if (!src.path || !src.layer) return;
   const path = src.path, layer = src.layer;
-  // 去重：同文件+图层已装载过则提示，避免重复套堆积
-  const dup = S.imports.find(x => x.kind === (kind === "line" ? "line" : "pts") && x.path === path && x.layer === layer);
-  if (dup) {
-    log(`「${dup.name}」已装载过（选择现有套即可，未重复添加）`, "warn");
-    return;
+  // 去重：仅对线/点导入套生效（不含 soil）
+  if (kind === "line" || kind === "points") {
+    const dup = S.imports.find(x => x.kind === (kind === "line" ? "line" : "pts") && x.path === path && x.layer === layer);
+    if (dup) {
+      log(`「${dup.name}」已装载过（选择现有套即可，未重复添加）`, "warn");
+      return;
+    }
   }
   try {
     if (kind === "line") {
@@ -550,15 +552,23 @@ async function useLayerNow(kind) {
       }
     } else if (kind === "points") {
       src.meta = await invoke("use_points", { path, layer });
+      const flds = src.meta.fields || [];
+      if (!cfg.ptNoField || !flds.includes(cfg.ptNoField)) {
+        cfg.ptNoField = ["点编号", "编号", "NO", "no", "ID", "OBJECTID"].find(f => flds.includes(f)) || "";
+      }
+      if (!cfg.ptNameField || !flds.includes(cfg.ptNameField)) {
+        cfg.ptNameField = ["地名", "地点名称", "名称", "点名", "NAME", "name", "Name", "名字"].find(f => flds.includes(f)) || "";
+      }
+      if (cfg.filterField && !flds.includes(cfg.filterField)) { cfg.filterField = ""; cfg.filterValue = ""; }
     } else {
-      if (!src.meta) autoMatchFields();   // 首次装载自动匹配字段别名
+      const noMapped = !["soilTL", "soilYL", "soilTS", "soilTZ", "soilAdmin", "soilLith", "soilGEO"].some(k => cfg[k]);
+      if (!src.meta && noMapped) autoMatchFields();   // 首次装载且尚未配置映射时自动匹配，不覆写用户保存/手改映射
       src.meta = await invoke("use_soil", {
         path, layer,
         tl: cfg.soilTL, yl: cfg.soilYL, ts: cfg.soilTS, tz: cfg.soilTZ,
         admin: cfg.soilAdmin, lithology: cfg.soilLith, geo: cfg.soilGEO,
       });
     }
-    if (kind === "soil") autoMatchFields();
     log(`图层已装载：${layer}（${src.meta.count} 要素，EPSG:${src.meta.epsg ?? "?"}）`);
     if (kind === "soil") { buildSidebar(); return; }
     // 线/点：创建新导入套（多套并存，追加到图层面板），并自动设为生成用套
@@ -655,7 +665,8 @@ function buildReq() {
     points_override: S.useCustom ? [] : S.table.map(r => ({
       no: r.no, name: r.name, elev: r.elev, ch_km: r.ch,
       code: r.code, tz: r.tz, ts: r.ts, yl: r.yl, tl: r.tl,
-      admin: r.admin, lith: r.lith, color: "",
+      admin: r.admin, lith: r.lith, geo: r.geo || "", color: "",
+      ch_manual: !!r.chManual, code_manual: !!r.codeManual,
     })),
   };
 }
@@ -678,7 +689,7 @@ async function compute(manual = false) {
   const c2 = S.cfg;
   const srcKey = S.useCustom
     ? `custom|${S.activeProfile}`
-    : `file|${S.line.path}|${S.line.layer}|${c2.lineIndex}|${S.points.path}|${S.points.layer}|${c2.ptNoField}|${c2.ptNameField}`;
+    : `file|${S.line.path}|${S.line.layer}|${c2.lineIndex}|${S.points.path}|${S.points.layer}|${c2.ptNoField}|${c2.ptNameField}|${c2.filterMode}|${c2.filterField}|${c2.filterValue}|${c2.filterDist}`;
   const srcChanged = S.__srcKey !== undefined && S.__srcKey !== srcKey;
   S.__srcKey = srcKey;
   if (srcChanged) {
@@ -689,28 +700,36 @@ async function compute(manual = false) {
     const res = await invoke("compute_section", { req: buildReq() });
     S.result = res;
     mergeTable(res);
-    // 自绘模式：表格人工编辑行（manual）属性回填计算结果——后端不接收 override，
-    // 否则重算会用旧提取值覆盖前端编辑（图/表不一致根因）
+    // 自绘模式：表格人工编辑行（manual）属性回填计算结果（按当前 colorLevel 同步编号与色带）
     if (S.useCustom) {
+      const lv = S.cfg.colorLevel || "tz";
       const tblB = S.cfg.codeScheme === "county" && S.builtinCounty ? S.builtinCounty : S.builtin;
       S.table.forEach(row => {
         if (!row || !row.manual) return;
         const noS = String(row.no);
         const pR = res.points.find(q => String(q.no) === noS);
         const sgR = res.segments.find(q => String(q.no) === noS);
-        for (const f of ["name", "tz", "ts", "yl", "tl", "geo", "admin", "lith", "code"]) {
+        for (const f of ["name", "tz", "ts", "yl", "tl", "geo", "admin", "lith"]) {
           const v = row[f];
           if (v != null && v !== "") {
             if (pR && f in pR) pR[f] = v;
             if (sgR && f in sgR) sgR[f] = v;
           }
         }
+        if (row.codeManual && row.code != null && row.code !== "") {
+          if (pR) pR.code = row.code;
+          if (sgR) sgR.code = row.code;
+        }
         if (pR && row.elev != null && row.elev !== "") pR.elev = row.elev;
-        if (sgR && row.tz) {
-          const rec = (tblB.codes || []).find(r2 => r2.tz === row.tz);
-          if (rec) sgR.code = rec.code;
-          const col = (tblB.colorByName || {})[row.tz] || (rec && (tblB.colorByName || {})[rec.tl]);
-          if (col) sgR.color = col;
+        if (sgR && (sgR.tz || sgR.ts || sgR.yl || sgR.tl)) {
+          if (!row.codeManual || !row.code) {
+            const keyVal = sgR[lv];
+            const rec = keyVal ? (tblB.codes || []).find(r2 => r2[lv] === keyVal) : null;
+            const cd = rec ? levelRecCode(rec, lv) : "";
+            if (cd) { sgR.code = cd; if (pR) pR.code = cd; row.code = cd; }
+          }
+          const col = levelColorOf(tblB, lv, sgR.tz, sgR.ts, sgR.yl, sgR.tl);
+          if (col) { sgR.color = col; if (pR) pR.color = col; }
         }
       });
     }
@@ -724,15 +743,23 @@ async function compute(manual = false) {
         if (sg) { S.cfg.rowBands[r.key] = sg; bandInit = true; }
       }
     });
-    // 点集结构变化（删行/加点：no 集合与快照不符）→ band 分段按新格重建，
-    // 否则旧快照与新 segments 错位，图上色带/土种编号/颜色不随删点更新
+    // 点集结构变化（删行/加点：no 集合与快照不符）→ band 分段按新格重建；兼容合并段保存的 nos 集合，避免高合并率层级每次误重置
     const nosNow = new Set(res.points.map(q => String(q.no)));
     Object.keys(S.cfg.rowBands).forEach(key => {
       const arr = S.cfg.rowBands[key];
       if (!Array.isArray(arr) || !arr.length) return;
-      const stale = arr.some(sg => sg.no != null && !nosNow.has(String(sg.no)))
-        || res.points.some(q => !arr.some(sg => String(sg.no) === String(q.no)))
-        || !bandSegsValid(arr, res.total_km);   // 换线后点集可能相同，旧边界不覆盖新里程即失效
+      const bandNos = new Set();
+      let hasInvalidNo = false;
+      arr.forEach(sg => {
+        const list = Array.isArray(sg.nos) && sg.nos.length ? sg.nos : (sg.no != null ? [sg.no] : []);
+        list.forEach(n => {
+          const ns = String(n);
+          bandNos.add(ns);
+          if (!nosNow.has(ns)) hasInvalidNo = true;
+        });
+      });
+      const missingPt = bandNos.size > 0 && res.points.some(q => !bandNos.has(String(q.no)));
+      const stale = hasInvalidNo || missingPt || !bandSegsValid(arr, res.total_km);
       if (stale) {
         const rw = S.cfg.rows.find(r => r.key === key);
         if (rw && rw.band) {
@@ -768,9 +795,10 @@ function mergeTable(res) {
   for (const p of res.points) {
     const old = byNo.get(String(p.no));
     if (old && old.manual) {
-      // 人工编辑行：仅刷新里程/海拔，其余保留
+      // 人工编辑行：刷新里程/海拔，并在切换层级/编码方案清空旧编号后自动回填新编号
       old.ch = +p.ch_km.toFixed(3);
       old.elev = +p.elev.toFixed(1);
+      if (!old.codeManual || !old.code) old.code = p.code;
       next.push(old);
     } else if (old) {
       // 数据行：全量刷新（换断面后同名号是新点——名字/土种等一律以新结果为准）
@@ -1122,11 +1150,33 @@ function renderImpList() {
       </span>
     </div>`;
   }).join("");
-  host.querySelectorAll(".imp-row").forEach(r => r.onclick = () => {
+  host.querySelectorAll(".imp-row").forEach(r => r.onclick = async () => {
     const im = S.imports.find(x => x.id === r.dataset.iid);
     if (!im) return;
-    if (im.kind === "line") S.genLineId = im.id; else S.genPtsId = im.id;
-    renderImpList();
+    if (im.kind === "line") {
+      S.genLineId = im.id;
+      try {
+        S.line.path = im.path; S.line.layer = im.layer;
+        S.line.meta = await invoke("use_line", { path: im.path, layer: im.layer });
+        if (im.config && im.config.lineIndex != null) S.cfg.lineIndex = im.config.lineIndex;
+      } catch (e) { log("切换断面线失败: " + e, "err"); }
+    } else {
+      S.genPtsId = im.id;
+      try {
+        S.points.path = im.path; S.points.layer = im.layer;
+        S.points.meta = await invoke("use_points", { path: im.path, layer: im.layer });
+        if (im.config) {
+          if (im.config.noField != null) S.cfg.ptNoField = im.config.noField;
+          if (im.config.nameField != null) S.cfg.ptNameField = im.config.nameField;
+          if (im.config.filterMode) S.cfg.filterMode = im.config.filterMode;
+          if (im.config.filterField != null) S.cfg.filterField = im.config.filterField;
+          if (im.config.filterValue != null) S.cfg.filterValue = im.config.filterValue;
+          if (im.config.filterDist != null) S.cfg.filterDist = im.config.filterDist;
+        }
+      } catch (e) { log("切换断面点失败: " + e, "err"); }
+    }
+    buildSidebar();
+    if (S.cfg.sourceMode === "import" && S.line.meta && S.points.meta) computeDebounced();
   });
   host.querySelectorAll("button[data-iact]").forEach(b => b.onclick = e => {
     e.stopPropagation();
@@ -1414,8 +1464,12 @@ function initBandSegs(row) {
   res.segments.forEach((s, i) => {
     const v = valOf(s);
     const last = segs[segs.length - 1];
-    if (last && last.text === v) last.b = B[i + 1];   // 相邻同值合并（跨土种）
-    else segs.push({ a: B[i], b: B[i + 1], text: v, color: s.color, tl: s.tl, yl: s.yl, tz: s.tz, no: s.no });
+    if (last && last.text === v) {
+      last.b = B[i + 1];   // 相邻同值合并（跨土种）
+      if (Array.isArray(last.nos)) last.nos.push(s.no);
+    } else {
+      segs.push({ a: B[i], b: B[i + 1], text: v, color: s.color, tl: s.tl, yl: s.yl, ts: s.ts, tz: s.tz, no: s.no, nos: [s.no] });
+    }
   });
   return segs;
 }
@@ -1466,21 +1520,22 @@ function refreshBandTexts(key) {
   const segsB = (S.cfg.rowBands || {})[key];
   if (!Array.isArray(segsB) || !S.result) return;
   segsB.forEach(sg => {
-    if (sg.no == null) return;
+    if (sg.no == null || sg.edited) return;
     const p = S.result.points.find(q => String(q.no) === String(sg.no)) || {};
-    let v = "";
-    if (key === "lith") v = tblVal(sg.no, "lith") || p.lith || parentOf(sg.tz, sg.tl, sg.ts, sg.yl) || "";
-    else if (key === "geo") v = tblVal(sg.no, "geo") || p.geo || "";
-    else v = tblVal(sg.no, key) || p[key] || "";
-    if (v) sg.text = v;
-    // 段元数据跟随锚点格刷新：表格改土种/切编码方案后，色带行与地形表层色同源同步
     const sgm = (S.result.segments || []).find(q => String(q.no) === String(sg.no));
+    // 先刷新段元数据（含 ts），再推导母岩/地貌，确保 parentOf 拿到最新全层级分类
     if (sgm) {
       if (sgm.color) sg.color = sgm.color;
       if (sgm.tl) sg.tl = sgm.tl;
       if (sgm.yl) sg.yl = sgm.yl;
+      if (sgm.ts) sg.ts = sgm.ts;
       if (sgm.tz) sg.tz = sgm.tz;
     }
+    let v = "";
+    if (key === "lith") v = tblVal(sg.no, "lith") || p.lith || parentOf(sg.tz, sg.tl, sg.ts, sg.yl) || "";
+    else if (key === "geo") v = tblVal(sg.no, "geo") || (sgm && sgm.geo) || p.geo || "";
+    else v = tblVal(sg.no, key) || p[key] || "";
+    if (v) sg.text = v;
   });
 }
 
@@ -1538,11 +1593,20 @@ async function exportProfileLinePts(pr) {
 function wireSidebar() {
   const c = S.cfg;
   /* 断面列表：点行切换到该断面；行内（悬停出现）：导出线/点、删除 */
-  document.querySelectorAll("#sidebar .imp-row[data-pid]").forEach(r => r.onclick = e => {
+  document.querySelectorAll("#sidebar .imp-row[data-pid]").forEach(r => r.onclick = async e => {
     if (e.target.closest("button")) return;
     const pid = +r.dataset.pid;
     if (pid === S.activeProfile) return;
-    syncMapToProfile(); S.activeProfile = pid; syncProfileToMap(); buildSidebar(); computeDebounced();
+    syncMapToProfile(); S.activeProfile = pid; syncProfileToMap(); buildSidebar();
+    // 切换自绘断面时同步向后端提交新断面的线/点，避免后端仍用上一个断面几何计算
+    const pr = currentProfile();
+    if (pr && pr.drawLine && pr.drawLine.length >= 2) {
+      try {
+        await invoke("set_custom_line", { pts: pr.drawLine.map(q => [q[0], q[1]]), epsg: 4326 });
+        await commitCustomPoints();
+      } catch (_) {}
+      if (S.cfg.sourceMode !== "import" && pr.drawPts && pr.drawPts.length >= 1) computeDebounced();
+    }
   });
   document.querySelectorAll("#sidebar [data-pact]").forEach(b => b.onclick = async e => {
     e.stopPropagation();
@@ -1656,7 +1720,7 @@ function wireSidebar() {
     if (autoNo) { c.ptNoField = autoNo; pno.value = autoNo; }
   }
   if (pnm && !c.ptNameField && S.points.meta) {
-    const autoNm = ["地名", "名称", "NAME", "Name", "名字"].find(f => S.points.meta.fields.includes(f));
+    const autoNm = ["地名", "地点名称", "名称", "点名", "NAME", "name", "Name", "名字"].find(f => S.points.meta.fields.includes(f));
     if (autoNm) { c.ptNameField = autoNm; pnm.value = autoNm; }
   }
   if (pno) pno.onchange = () => { c.ptNoField = pno.value; computeDebounced(); };
@@ -1978,6 +2042,7 @@ function wireSidebar() {
   };
   const elemsReset = $("btnElemsReset");
   if (elemsReset) elemsReset.onclick = async () => {
+    const snap = snapshotState();
     const lvChanged = (c.colorLevel || "tz") !== "tz";
     c.show = defaultShowCfg();
     c.colorLevel = "tz";
@@ -1994,13 +2059,17 @@ function wireSidebar() {
     ];
     c.rowBands = null;
     if (lvChanged) {
-      (S.table || []).forEach(r => { if (r) r.code = ""; });
+      (S.table || []).forEach(r => { if (r) { r.code = ""; r.codeManual = false; } });
       if (S.result) await compute(true);
       renderPointsTable();
       renderCodesTable();
+    } else if (S.result && $("figure") && $("figure").__dragCtx) {
+      c.rowBands = {};
+      c.rows.forEach(rw => { if (rw.band) { const sg = initBandSegs(rw); if (sg) c.rowBands[rw.key] = sg; } });
     }
     buildSidebar();
     if (S.result) renderFigure(S.result);
+    pushUndo(snap);
     log("制图要素已恢复默认");
   };
   const decoReset = $("btnDecoReset");
@@ -2028,36 +2097,52 @@ function wireSidebar() {
 /* ---------------- 行编辑落地（表格单元格 / 地图断面核对信息卡共用） ---------------- */
 /* 行编辑落地：里程改动沿线重定位、自绘模式直改计算结果、band 行按新值重新分段，随后重绘并重算 */
 function applyRowEdit(i, k, v) {
+  const row = S.table[i];
+  if (k === "ch" && row) row.chManual = true;
+  if (k === "code" && row) row.codeManual = true;
   if (k === "ch" && v > 0) autoFillRowFromChainage(i, v);   // 改里程 = 沿线移动该点（自绘/导入模式一致）
+  const isTax = k === "tz" || k === "ts" || k === "yl" || k === "tl";
+  // 改分类字段时清空旧编号，保证导入/自绘模式均按当前层级重算
+  if (isTax && row) { row.code = ""; row.codeManual = false; }
   // 自绘模式：后端不接收表格 override——前端直改计算结果，图即时更新
-  if (S.useCustom && S.result) {
-    const row = S.table[i];
-    const noS = String(row && row.no);
+  if (S.useCustom && S.result && row) {
+    const noS = String(row.no);
     const kk = k === "ch" ? "ch_km" : k;
     const pR = S.result.points.find(q => String(q.no) === noS);
     const sgR = S.result.segments.find(q => String(q.no) === noS);
     if (pR && kk in pR) pR[kk] = v;
     if (sgR && kk in sgR) sgR[kk] = v;
-    if ((k === "tz" || k === "ts" || k === "yl" || k === "tl") && sgR) {
+    if (k === "name") {
+      // 同步更新自绘点名称，避免重算/删点失配
+      const pr = currentProfile();
+      const idx = Number(row.no) - 1;
+      if (pr && idx >= 0 && idx < pr.drawPts.length) { pr.drawPts[idx][2] = v; S.map.pts = pr.drawPts.slice(); }
+    }
+    if (isTax && sgR) {
       const lv = S.cfg.colorLevel || "tz";
       const tbl2 = S.cfg.codeScheme === "county" && S.builtinCounty ? S.builtinCounty : S.builtin;
-      const rec = (tbl2.codes || []).find(r2 => r2[k] === v);
-      if (rec) {
-        const cd = levelRecCode(rec, lv);
-        if (cd) { sgR.code = cd; if (pR) pR.code = cd; if (row) row.code = cd; }
-      }
+      const keyVal = sgR[lv];
+      const rec = keyVal ? (tbl2.codes || []).find(r2 => r2[lv] === keyVal) : null;
+      const cd = rec ? levelRecCode(rec, lv) : "";
+      if (cd) { sgR.code = cd; if (pR) pR.code = cd; row.code = cd; }
       const col = levelColorOf(tbl2, lv, sgR.tz, sgR.ts, sgR.yl, sgR.tl);
       if (col) { sgR.color = col; if (pR) pR.color = col; }
     }
   }
   // band 行字段被编辑：值序列已变，按新值重新自动分段（数据驱动）
-  const rw = S.cfg.rows.find(r => r.key === k);
-  if (rw && rw.band && $("figure") && $("figure").__dragCtx) {
-    const sg2 = initBandSegs(rw);
-    if (sg2) { if (!S.cfg.rowBands) S.cfg.rowBands = {}; S.cfg.rowBands[k] = sg2; }
+  const rebuildKeys = isTax ? [k, "code"] : [k];
+  if ($("figure") && $("figure").__dragCtx) {
+    rebuildKeys.forEach(rk => {
+      const rw = S.cfg.rows.find(r => r.key === rk);
+      if (rw && rw.band) {
+        const sg2 = initBandSegs(rw);
+        if (sg2) { if (!S.cfg.rowBands) S.cfg.rowBands = {}; S.cfg.rowBands[rk] = sg2; }
+      }
+    });
   }
   // 编辑影响土种名/编号时，其余 band 段的 text/色同步（保留边界几何）——地形表层色随之更新
   Object.keys(S.cfg.rowBands || {}).forEach(refreshBandTexts);
+  if (isTax) renderPointsTable();
   if (S.result) renderFigure(S.result);
   computeDebounced();
   markDirty(true);
@@ -2066,6 +2151,8 @@ function applyRowEdit(i, k, v) {
  * 落地时按行对象重新定位——期间若重算，行序可能变化 */
 function queueRowEdit(row, k, v, inp, onApplied) {
   row[k] = v; row.manual = true;
+  if (k === "ch") row.chManual = true;
+  if (k === "code") row.codeManual = true;
   clearTimeout(inp.__t);
   inp.__t = setTimeout(() => {
     const i = S.table.indexOf(row);
@@ -2149,16 +2236,23 @@ function renderPointsTable() {
     const wasFirst = row && Math.abs(+row.ch - chMinB) < 0.01;
     const wasLast = row && Math.abs(+row.ch - chMaxB) < 0.01;
     if (S.useCustom && row) {
-      // 自绘模式：同步删除对应断面点（按 名称/序号 匹配），并把删减后的点集提交后端。
-      // 若不提交，重算会以旧点集为准 → 被删点复活（表格"自动补回"根因）
+      // 自绘模式：后端按 pr.drawPts 1-based 下标生成 no；先按编号下标、再按名称匹配删除，并同步前移后续行 no 防错位
       const pr = currentProfile();
-      const num = String(row.no).replace(/^点/, "");
-      const before = pr.drawPts.length;
-      pr.drawPts = pr.drawPts.filter((p) => {
-        const pn = String(p[2] || "").replace(/^点/, "");
-        return !(pn === num || (row.name && p[2] === row.name));
-      });
-      if (pr.drawPts.length !== before) {
+      const num = String(row.no).replace(/^(地点|点)/, "");
+      const noInt = Number(num);
+      let rmIdx = (Number.isInteger(noInt) && noInt >= 1 && noInt <= pr.drawPts.length) ? (noInt - 1) : -1;
+      if (rmIdx < 0) {
+        rmIdx = pr.drawPts.findIndex(p => {
+          const pn = String(p[2] || "").replace(/^(地点|点)/, "");
+          return pn === num || (row.name && p[2] === row.name);
+        });
+      }
+      if (rmIdx >= 0) {
+        pr.drawPts.splice(rmIdx, 1);
+        S.table.forEach(r2 => {
+          const n2 = Number(r2.no);
+          if (Number.isInteger(n2) && n2 > rmIdx + 1) r2.no = n2 - 1;
+        });
         S.map.pts = pr.drawPts.slice();
         // 仅当被删的是里程首/末点才修剪对应一侧（删中间点不影响断面长度）；
         // 等距布点的末点里程天然小于线长（尾段不满一个间隔），不能以"末点距线端的差"作修剪判据
@@ -2198,12 +2292,12 @@ function renderPointsTable() {
     if (to < 0 || to >= S.table.length || to === from) return;
     const snap = snapshotState();
     if (S.useCustom) {
-      // 自绘模式：点顺序 = 断面点数组顺序（几何不变仅排列变化）。必须同步重排 drawPts
-      // 并提交后端，否则重算以几何为准，顺序被覆盖回原样
+      // 自绘模式：按行的实际 drawPts 下标重排，并同步更新编号映射（避免按里程排序下标误挪点）
       const pr = currentProfile();
-      if (pr.drawPts.length === S.table.length) {
-        const [pp] = pr.drawPts.splice(from, 1);
-        pr.drawPts.splice(to, 0, pp);
+      const idxF = Number(S.table[from]?.no) - 1, idxT = Number(S.table[to]?.no) - 1;
+      if (idxF >= 0 && idxF < pr.drawPts.length && idxT >= 0 && idxT < pr.drawPts.length) {
+        const [pp] = pr.drawPts.splice(idxF, 1);
+        pr.drawPts.splice(idxT, 0, pp);
         S.map.pts = pr.drawPts.slice();
         updateDrawSources();
       }
@@ -4015,19 +4109,22 @@ function renderFigure(res) {
     return { rowsN, fs, lines };
   };
   const ppkAll = axesW / spanKm;
-  let maxTzRows = 1;
-  segs.forEach((s, i) => {
-    const wpx = (B[i + 1] - B[i]) * ppkAll + (i === 0 || i === segs.length - 1 ? ext * ppkAll : 0);
-    maxTzRows = Math.max(maxTzRows, tzFit(s.tz || "—", wpx).rowsN);
+  const taxRowH = {};
+  COLOR_LV_KEYS.forEach(tk => {
+    let maxR = 1;
+    segs.forEach((s, i) => {
+      const wpx = (B[i + 1] - B[i]) * ppkAll + (i === 0 || i === segs.length - 1 ? ext * ppkAll : 0);
+      maxR = Math.max(maxR, tzFit(s[tk] || "—", wpx).rowsN);
+    });
+    taxRowH[tk] = Math.max(rowH, maxR * 15.3 * FSTbl * 1.18 + 10);
   });
-  const tzRowH = Math.max(rowH, maxTzRows * 15.3 * FSTbl * 1.18 + 10);
 
   const rowsOn = c.rows.filter(r => r.on && r.key !== "code");
   const rowHOf = (row) => {
     const base = row && row.rh > 0 ? +row.rh : rowH;
     if (!row) return base;
     if (row.key === "profile") return Math.max(base, profileRowH);
-    if (row.key === "tz") return Math.max(base, tzRowH);
+    if (taxRowH[row.key]) return Math.max(base, taxRowH[row.key]);
     return base;
   };
   const tableH = stripH + rowsOn.reduce((a, r) => a + rowHOf(r), 0) + 8;
@@ -5425,7 +5522,13 @@ function reviewAdopt(q) {
   const row = REVIEW.no != null ? rowByNo(REVIEW.no) : null;
   if (!row) return;
   pushUndo(snapshotState());
-  if (q.tz) { row.tl = q.tl || row.tl; row.yl = q.yl || row.yl; row.ts = q.ts || row.ts; row.tz = q.tz; }
+  if (q.tz || q.ts || q.yl || q.tl) {
+    row.tl = q.tl || row.tl; row.yl = q.yl || row.yl; row.ts = q.ts || row.ts; row.tz = q.tz || row.tz;
+    row.code = ""; row.codeManual = false;
+  }
+  if (q.admin) row.admin = q.admin;
+  if (q.lith) row.lith = q.lith;
+  if (q.geo) row.geo = q.geo;
   if (q.elev != null) row.elev = +(+q.elev).toFixed(1);
   row.manual = true;
   const i = S.table.indexOf(row);
@@ -5892,12 +5995,16 @@ async function autoFillRowFromChainage(rowIdx, km) {
     const row = S.table[rowIdx];
     if (!row) return;
     if (q.elev != null) row.elev = +q.elev.toFixed(1);
-    if (q.tl) row.tl = q.tl;
-    if (q.yl) row.yl = q.yl;
-    if (q.ts) row.ts = q.ts;
-    if (q.tz) row.tz = q.tz;
+    if (q.tl || q.yl || q.ts || q.tz) {
+      if (q.tl) row.tl = q.tl;
+      if (q.yl) row.yl = q.yl;
+      if (q.ts) row.ts = q.ts;
+      if (q.tz) row.tz = q.tz;
+      row.code = ""; row.codeManual = false;
+    }
     if (q.admin) row.admin = q.admin;
     if (q.lith) row.lith = q.lith;
+    if (q.geo) row.geo = q.geo;
     row.name = row.name || ("里程" + km + "km点");
     renderPointsTable();
     reviewRefresh();   // 位置变了：信息卡里的图斑/里程随之刷新
@@ -6603,23 +6710,16 @@ function checkFigurePreflight() {
   }
   return issues;
 }
-function confirmPreflight(title) {
+async function confirmPreflight(title) {
   const issues = checkFigurePreflight();
-  if (!issues.length) return Promise.resolve(true);
-  return new Promise(resolve => {
-    const body = `<div class="pf-list">${issues.map(it => `<div class="pf-item${it.level === "info" ? " info" : ""}"><span>${it.level === "info" ? "ℹ" : "⚠"}</span><span>${esc(it.msg)}</span></div>`).join("")}</div>`;
-    let settled = false;
-    const ov = uiDialog({
-      title: `${title}前图面体检`,
-      sub: `发现 ${issues.length} 项可优化提示（不强制拦截）`,
-      body, ok: "仍要导出", cancel: "返回修改", sm: false,
-      onSubmit: () => { settled = true; resolve(true); },
-    });
-    const obs = new MutationObserver(() => {
-      if (!document.body.contains(ov)) { obs.disconnect(); if (!settled) resolve(false); }
-    });
-    obs.observe(document.body, { childList: true });
-  });
+  if (!issues.length) return true;
+  const body = `<div class="pf-list">${issues.map(it => `<div class="pf-item${it.level === "info" ? " info" : ""}"><span>${it.level === "info" ? "ℹ" : "⚠"}</span><span>${esc(it.msg)}</span></div>`).join("")}</div>`;
+  return (await uiDialog({
+    title: `${title}前图面体检`,
+    sub: `发现 ${issues.length} 项可优化提示（不强制拦截）`,
+    body, ok: "仍要导出", cancel: "返回修改", sm: false,
+    onSubmit: () => true,
+  })) === true;
 }
 /* IEEE 802.3 CRC32 + PNG pHYs 物理分辨率块注入（使 300/600 DPI PNG 拖入 Word/InDesign 按准确物理厘米落版） */
 const CRC32_TAB = (() => {
@@ -6715,12 +6815,13 @@ function figureToPngBytes(svg, scale, dpi = 300) {
   });
 }
 function buildCsvText(res, table) {
-  const head = ["点编号", "地名", "段起点km", "段终点km", "土种编号", "土类", "亚类", "土属", "土种", "行政区", "母岩母质", "颜色", "段内高程min", "段内高程mean", "段内高程max"];
-  const byNo = new Map((table || []).map(r => [r.no, r]));
+  const lvMeta = COLOR_LV_META[S.cfg.colorLevel || "tz"] || COLOR_LV_META.tz;
+  const head = ["点编号", "地名", "段起点km", "段终点km", lvMeta.codeLabel, "土类", "亚类", "土属", "土种", "行政区", "母岩母质", "颜色", "段内高程min", "段内高程mean", "段内高程max"];
+  const byNo = new Map((table || []).map(r => [String(r.no), r]));
   const rows = (res.segments || []).map(s => {
-    const t = byNo.get(s.no) || {};
-    return [s.no, t.name ?? "", (+s.x0_km).toFixed(3), (+s.x1_km).toFixed(3), t.code ?? s.code, t.tl ?? s.tl, t.yl ?? s.yl, t.ts ?? s.ts, t.tz ?? s.tz,
-      t.admin ?? "", t.lith ?? "", s.color, s.emin.toFixed(1), s.emean.toFixed(1), s.emax.toFixed(1)].map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",");
+    const t = byNo.get(String(s.no)) || {};
+    return [s.no, t.name || "", (+s.x0_km).toFixed(3), (+s.x1_km).toFixed(3), t.code || s.code || "", t.tl || s.tl || "", t.yl || s.yl || "", t.ts || s.ts || "", t.tz || s.tz || "",
+      t.admin || "", t.lith || "", s.color, s.emin.toFixed(1), s.emean.toFixed(1), s.emax.toFixed(1)].map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",");
   });
   return "\ufeff" + head.join(",") + "\n" + rows.join("\n");
 }
@@ -6766,22 +6867,18 @@ async function batchExportProfiles() {
   const ready = (S.profiles || []).filter(p => p.drawLine && p.drawLine.length >= 2 && p.drawPts && p.drawPts.length >= 1);
   if (!ready.length) return log("没有可批量导出的已布点自绘断面", "err");
   if (!S.soil.meta || !S.dem.meta) return log("请先装载土壤图与 DEM", "err");
-  const fmt = await new Promise(resolve => {
-    let settled = false;
-    const ov = uiDialog({
-      title: "批量导出全部断面",
-      sub: `共 ${ready.length} 条已布点断面，将按当前版式与要素设置依次输出`,
-      body: `<div class="row"><label>导出格式</label><select id="batchFmt" class="fill"><option value="png3">PNG 图片（3× 高清）</option><option value="svg">SVG 矢量图</option><option value="csv">分段统计 CSV</option></select></div>`,
-      ok: "选择导出文件夹…", cancel: "取消",
-      onSubmit: () => { settled = true; resolve($("batchFmt").value); },
-    });
-    const obs = new MutationObserver(() => { if (!document.body.contains(ov)) { obs.disconnect(); if (!settled) resolve(null); } });
-    obs.observe(document.body, { childList: true });
+  const fmt = await uiDialog({
+    title: "批量导出全部断面",
+    sub: `共 ${ready.length} 条已布点断面，将按当前版式与要素设置依次输出`,
+    body: `<div class="row"><label>导出格式</label><select id="batchFmt" class="fill"><option value="png3">PNG 图片（3× 高清）</option><option value="svg">SVG 矢量图</option><option value="csv">分段统计 CSV</option></select></div>`,
+    ok: "选择导出文件夹…", cancel: "取消",
+    onSubmit: ov => ov.querySelector("#batchFmt").value,
   });
   if (!fmt) return;
   const dir = await invoke("dlg_open", { title: "选择批量导出文件夹", filterName: "", filterExt: "", pickDir: true });
   if (!dir) return;
-  const prevPid = S.activeProfile, prevCustom = S.useCustom, prevTable = S.table, prevRes = S.result, prevBounds = S.cfg.boundsOverride;
+  const prevPid = S.activeProfile, prevCustom = S.useCustom, prevTable = S.table, prevRes = S.result;
+  const prevBounds = S.cfg.boundsOverride, prevBands = S.cfg.rowBands, prevOffs = S.cfg.labelOffsets;
   let okN = 0;
   try {
     for (let i = 0; i < ready.length; i++) {
@@ -6792,6 +6889,8 @@ async function batchExportProfiles() {
       const res = await invoke("compute_section", { req: Object.assign(buildReq(), { use_custom: true, points_override: [] }) });
       S.table = res.points.map(p => ({ no: p.no, name: p.name, ch: +p.ch_km.toFixed(3), elev: +p.elev.toFixed(1), code: p.code, tz: p.tz, ts: p.ts, yl: p.yl, tl: p.tl, geo: "", profile: "", admin: p.admin || "", lith: p.lith || "", manual: false }));
       S.cfg.boundsOverride = null;
+      S.cfg.rowBands = null;
+      S.cfg.labelOffsets = null;
       if (fmt === "csv") {
         await invoke("write_text_file", { path: `${dir}\\${safe}.csv`, content: buildCsvText(res, S.table) });
       } else {
@@ -6810,8 +6909,16 @@ async function batchExportProfiles() {
   } catch (e) {
     log("批量导出中断: " + e, "err");
   } finally {
-    S.activeProfile = prevPid; S.useCustom = prevCustom; S.table = prevTable; S.result = prevRes; S.cfg.boundsOverride = prevBounds;
+    S.activeProfile = prevPid; S.useCustom = prevCustom; S.table = prevTable; S.result = prevRes;
+    S.cfg.boundsOverride = prevBounds; S.cfg.rowBands = prevBands; S.cfg.labelOffsets = prevOffs;
     syncProfileToMap();
+    const origPr = currentProfile();
+    if (origPr && origPr.drawLine && origPr.drawLine.length >= 2) {
+      try {
+        await invoke("set_custom_line", { pts: origPr.drawLine.map(q => [q[0], q[1]]), epsg: 4326 });
+        await commitCustomPoints();
+      } catch (_) {}
+    }
     if (prevRes) renderFigure(prevRes);
     renderPointsTable();
   }
@@ -6829,14 +6936,51 @@ function buildProjectState() {
     layers: S.layerList.filter(x => !x.fixed).map(x => ({ id: x.id, kind: x.kind, sub: x.sub, name: x.name, visible: x.visible, profileId: x.profileId, impId: x.impId, style: x.style })),
   };
 }
-/* 项目状态恢复（打开用；导入套坐标重新提取，底图按需重载） */
+/* 项目状态恢复（打开用；导入套坐标重新提取，底图按需重载；兼容旧版项目防残留串味） */
 async function applyProject(proj) {
   const pc = proj.cfg || {};
+  // 清理旧会话残留的地图动态层，防止同底图换项目时残留上一项目的线/点图层
+  if (ML && ML.map && ML.map.getStyle && ML.map.getStyle()) {
+    (S.layerList || []).forEach(it => {
+      if (it.kind === "prof") {
+        ["pl-" + it.profileId, "pp-" + it.profileId].forEach(id => {
+          if (ML.map.getLayer(id)) ML.map.removeLayer(id);
+          if (ML.map.getSource(id)) ML.map.removeSource(id);
+        });
+      } else if (it.kind === "imp") {
+        ["il-" + it.impId, "ip-" + it.impId].forEach(id => {
+          if (ML.map.getLayer(id)) ML.map.removeLayer(id);
+          if (ML.map.getSource(id)) ML.map.removeSource(id);
+        });
+      }
+    });
+  }
+  S.__srcKey = undefined;   // 重置数据源指纹，防止首次重算误清空项目内保存的 S.table
   Object.assign(S.cfg, pc);
+  S.cfg.colorLevel = COLOR_LV_META[pc.colorLevel] ? pc.colorLevel : "tz";
+  S.cfg.codeScheme = pc.codeScheme === "county" ? "county" : "province";
+  S.cfg.sourceMode = pc.sourceMode === "import" ? "import" : "draw";
+  S.cfg.rowBands = pc.rowBands || null;
+  S.cfg.boundsOverride = pc.boundsOverride || null;
+  S.cfg.labelOffsets = pc.labelOffsets || null;
+  S.cfg.pointerPos = pc.pointerPos || null;
   S.cfg.show = Object.assign(defaultShowCfg(), pc.show || {});
   S.cfg.deco = Object.assign(decoDefaults(), pc.deco || {});
   S.cfg.layout = Object.assign(defaultLayoutCfg(), pc.layout || {});
-  S.table = proj.table || [];
+  const lvCur = S.cfg.colorLevel;
+  const codeRow = (S.cfg.rows || []).find(r => r.key === "code");
+  if (codeRow) codeRow.label = COLOR_LV_META[lvCur].codeLabel;
+  // 旧版项目表格编号兼容：未手工改码的行清空旧编号（避免旧 1329 表号或 GB/T 字母码被 points_override 锁死）
+  S.table = (proj.table || []).map(r => {
+    const rr = { ...r };
+    if (!rr.codeManual) rr.code = "";
+    else if (lvCur !== "tz" && rr.code && !/^\d+$/.test(String(rr.code).trim())) { rr.code = ""; rr.codeManual = false; }
+    return rr;
+  });
+  if (S.cfg.rowBands && Array.isArray(S.cfg.rowBands.code) && lvCur !== "tz"
+      && S.cfg.rowBands.code.some(sg => sg.text && !/^\d+$/.test(String(sg.text).trim()))) {
+    delete S.cfg.rowBands.code;
+  }
   if (Array.isArray(proj.profiles) && proj.profiles.length) {
     S.profiles = proj.profiles;
     S.activeProfile = proj.activeProfile || S.profiles[0].id;
@@ -6873,17 +7017,54 @@ async function applyProject(proj) {
     } catch (e) { log(`导入套恢复失败：${im.name}（${e}）`, "err"); return false; }
   };
   for (const im of (proj.imports || [])) { await impReload(im); }
-  const reload = async (kind, path, layer) => {
+  // 兼容极老版本项目（仅存 paths.line / paths.points 无 imports 列表）
+  if (!S.imports.length) {
+    if (P.line && P.lineLayer) {
+      try { S.line.path = P.line; S.line.layer = P.lineLayer; S.line.meta = await invoke("use_line", { path: P.line, layer: P.lineLayer }); } catch (e) { log("恢复断面线失败: " + e, "err"); }
+    }
+    if (P.points && P.pointsLayer) {
+      try { S.points.path = P.points; S.points.layer = P.pointsLayer; S.points.meta = await invoke("use_points", { path: P.points, layer: P.pointsLayer }); } catch (e) { log("恢复断面点失败: " + e, "err"); }
+    }
+  } else {
+    // 多套导入时按 genLineId / genPtsId 重新激活后端实际用于生成的套（避免停留在数组末套）
+    const gl = S.imports.find(x => x.id === S.genLineId && x.kind === "line");
+    if (gl && (S.line.path !== gl.path || S.line.layer !== gl.layer)) {
+      S.line.path = gl.path; S.line.layer = gl.layer;
+      S.line.meta = await invoke("use_line", { path: gl.path, layer: gl.layer });
+    }
+    const gp = S.imports.find(x => x.id === S.genPtsId && x.kind === "pts");
+    if (gp && (S.points.path !== gp.path || S.points.layer !== gp.layer)) {
+      S.points.path = gp.path; S.points.layer = gp.layer;
+      S.points.meta = await invoke("use_points", { path: gp.path, layer: gp.layer });
+    }
+  }
+  const reloadSoil = async (path, layer) => {
     if (!path || !layer) return;
-    const src = S[kind]; src.path = path;
-    src.layers = await invoke("vector_layers", { path });
-    src.layer = layer;
-    await useLayerNow(kind);
+    S.soil.path = path;
+    S.soil.layers = await invoke("vector_layers", { path });
+    S.soil.layer = layer;
+    S.soil.meta = null;
+    await useLayerNow("soil");
   };
-  await reload("soil", P.soil, P.soilLayer);
+  await reloadSoil(P.soil, P.soilLayer);
   if (P.dem) { S.dem.path = P.dem; S.dem.meta = await invoke("use_dem", { path: P.dem }); }
+  // 自绘模式：向后端提交当前断面的自绘线与自绘点，防止跨项目打开时后端沿用旧项目几何导致识别串位
+  const prCur = currentProfile();
+  if (prCur && prCur.drawLine && prCur.drawLine.length >= 2) {
+    try {
+      await invoke("set_custom_line", { pts: prCur.drawLine.map(q => [q[0], q[1]]), epsg: 4326 });
+      await commitCustomPoints();
+    } catch (e) { log("恢复自绘断面几何失败: " + e, "err"); }
+  }
+  if (ML && ML.map && ML.map.getSource && ML.map.getSource("dem")) {
+    for (const it of S.layerList) {
+      if (it.kind === "prof" || it.kind === "imp") ensureDynamicSource(it);
+    }
+    updateDrawSources();
+    applyLayerOrder();
+  }
   buildSidebar(); renderPointsTable(); renderCodesTable();
-  if (S.soil.meta && S.dem.meta) refreshMap();
+  if (S.soil.meta && S.dem.meta) await refreshMap();
   markDirty(false);
 }
 /* ---------------- 未保存提醒与自动草稿恢复 ---------------- */
@@ -6930,9 +7111,10 @@ function buildStyleTemplate() {
     },
   };
 }
-function applyStyleTemplateObj(tpl) {
+async function applyStyleTemplateObj(tpl) {
   if (!tpl || tpl.__type !== "soil-section-style-v1") throw new Error("不是有效的样式模板文件");
   const snap = snapshotState(), c = S.cfg;
+  const prevLv = c.colorLevel || "tz", prevSch = c.codeScheme || "province";
   if (tpl.layout) c.layout = Object.assign({}, c.layout, tpl.layout);
   if (tpl.show) c.show = Object.assign({}, c.show, tpl.show);
   if (Array.isArray(tpl.rows) && tpl.rows.length) c.rows = tpl.rows;
@@ -6947,11 +7129,22 @@ function applyStyleTemplateObj(tpl) {
     if (cr) cr.label = COLOR_LV_META[tpl.colorLevel].codeLabel;
   }
   if (tpl.decoStyle) c.deco = Object.assign(c.deco || decoDefaults(), tpl.decoStyle);
+  const changedCode = (c.colorLevel || "tz") !== prevLv || (c.codeScheme || "province") !== prevSch;
+  if (changedCode) {
+    (S.table || []).forEach(r => { if (r) { r.code = ""; r.codeManual = false; } });
+    c.rowBands = null;
+  }
   pushUndo(snap);
+  if (S.result && changedCode) {
+    await compute(false);
+    await loadBuiltin();
+  } else if (S.result) {
+    renderFigure(S.result);
+    computeDebounced();
+  }
   buildSidebar();
   renderPointsTable();
   renderCodesTable();
-  if (S.result) { renderFigure(S.result); computeDebounced(); }
 }
 async function saveStyleTemplate() {
   const p = await invoke("dlg_save", { title: "保存样式模板", defaultName: "断面样式模板.style.json", filterName: "样式模板 JSON", filterExt: "*.json" });
@@ -6965,7 +7158,7 @@ async function applyStyleTemplate() {
   if (!p) return;
   try {
     const tpl = JSON.parse(await invoke("read_text_file", { path: p }));
-    applyStyleTemplateObj(tpl);
+    await applyStyleTemplateObj(tpl);
     log("已套用样式模板: " + p);
     uiToast("样式模板已套用");
   } catch (e) { log("套用样式模板失败: " + e, "err"); }
@@ -7148,13 +7341,16 @@ $("cellBarClose").onclick = () => { S.cfg.cellSel = null; S.cfg.bandSel = null; 
 const __bt = $("bandText");
 if (__bt) {
   let __btT = null;
+  __bt.onfocus = () => { __bt.__snap = snapshotState(); };
   __bt.oninput = () => {
     const bar = $("cellBar");
     const bKey = bar.dataset.band;
     const segsB = (S.cfg.rowBands || {})[bKey];
     const k = +bar.dataset.bandK;
     if (!Array.isArray(segsB) || !(k >= 0) || k >= segsB.length) return;
+    if (__bt.__snap) { pushUndo(__bt.__snap); __bt.__snap = null; }
     segsB[k].text = __bt.value;
+    segsB[k].edited = true;   // 标记人工修改，防止重算 refreshBandTexts 覆盖
     // 编号色带行：新编号 → 当前层级编码表 → 色带色同步（拆分改码后色带随之更新）
     if (bKey === "code") {
       const lv = S.cfg.colorLevel || "tz";
@@ -7183,7 +7379,10 @@ if (__bs) __bs.onclick = () => {
   if (sg.b - sg.a < minW * 2) { log("该段太窄，无法再拆分"); return; }
   const snap = snapshotState();
   const v = (sg.a + sg.b) / 2;
-  segsB.splice(k, 1, { a: sg.a, b: v, text: sg.text || "" }, { a: v, b: sg.b, text: sg.text || "" });
+  segsB.splice(k, 1,
+    { ...sg, a: sg.a, b: v, nos: Array.isArray(sg.nos) ? sg.nos.slice() : undefined },
+    { ...sg, a: v, b: sg.b, nos: Array.isArray(sg.nos) ? sg.nos.slice() : undefined },
+  );
   renderFigure(S.result);
   pushUndo(snap);
 };
@@ -7195,7 +7394,8 @@ if (__bm) __bm.onclick = () => {
   if (!Array.isArray(segsB) || !(k >= 0) || k >= segsB.length - 1) { log("已是最后一段，无右段可合并"); return; }
   const snap = snapshotState();
   const L = segsB[k], R = segsB[k + 1];
-  segsB.splice(k, 2, { a: L.a, b: R.b, text: L.text || R.text || "" });
+  const nosM = [].concat(L.nos || (L.no != null ? [L.no] : []), R.nos || (R.no != null ? [R.no] : []));
+  segsB.splice(k, 2, { ...L, a: L.a, b: R.b, text: L.text || R.text || "", color: L.color || R.color, nos: nosM.length ? nosM : undefined });
   renderFigure(S.result);
   selectBandCell(bar.dataset.band, k);
   pushUndo(snap);
@@ -7278,7 +7478,7 @@ async function applyColorLevel(v) {
   const snap = snapshotState();
   S.cfg.colorLevel = lv;
   syncRowsForColorLevel(S.cfg.rows, lv);
-  (S.table || []).forEach(r => { if (r) r.code = ""; });   // 清空旧层级编号，由后端按新层级重算
+  (S.table || []).forEach(r => { if (r) { r.code = ""; r.codeManual = false; } });   // 清空旧层级编号，由后端按新层级重算
   if (S.result && $("figure") && $("figure").__dragCtx) {
     await compute(true);
     S.cfg.rows.forEach(rw => {
@@ -7297,10 +7497,13 @@ async function applyColorLevel(v) {
 }
 /* 编码方案切换：全省统一 ↔ 区县重编（重算编号/颜色 → 拉方案表 → band 快照按新值序列重建） */
 async function applyCodeScheme(v) {
+  const snap = snapshotState();
   S.cfg.codeScheme = v;
+  (S.table || []).forEach(r => { if (r) { r.code = ""; r.codeManual = false; } });
   if (S.result && $("figure") && $("figure").__dragCtx) {
-    await compute(true);
+    await compute(false);
     await loadBuiltin();
+    if (S.useCustom) await compute(false);   // 首次切区县拉回 S.builtinCounty 后同步自绘 manual 行色号
     S.cfg.rows.forEach(rw => {
       if (rw.band) {
         const sg = initBandSegs(rw);
@@ -7311,7 +7514,10 @@ async function applyCodeScheme(v) {
   } else {
     await loadBuiltin();
   }
-  log(S.cfg.codeScheme === "county" ? "已切换区县重编：按土壤图面积重新编号与配色" : "已切换全省统一编码");
+  renderPointsTable();
+  renderCodesTable();
+  pushUndo(snap);
+  log(S.cfg.codeScheme === "county" ? "已切换区县重编：土种按面积重编与配色，土属/亚类/土类保留统一顺序编号并按面积梯度配色" : "已切换全省统一编码");
 }
 (async () => {
   buildSidebar();

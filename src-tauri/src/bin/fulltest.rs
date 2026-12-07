@@ -574,6 +574,68 @@ fn main() {
         ck!("未传容差 = 自动（2×采样间距，即原默认）", d < 1e-9, &format!("最大差 {:e} m", d));
     }
 
+    // 8.10 v0.0.16 回归：单层级严格查表不跨级撞号 + 导入模式切定向不镜像 + 混存 GeoJSON 与旧版 "点1" 编号安全导入
+    {
+        let b0 = soil_section_studio::commands::blt(&st);
+        let no_cross = b0.code_of_level("ts", "", "不存在的本地土属", "典型红壤", "红壤").is_none()
+            && b0.code_of_level("yl", "", "", "不存在的本地亚类", "黄壤").is_none();
+        ck!("单层级严格查表(不跨级撞号)", no_cross, "未知本地土属/亚类返回 None 而非上级序号");
+
+        // 混存 LineString + Point（含旧版 "点1" 编号与重复号）的 GeoJSON 导入
+        let tmp_gj = std::env::temp_dir().join("ssm_v016_mixed_test.geojson");
+        let gj_txt = json!({
+            "type": "FeatureCollection",
+            "features": [
+                {"type":"Feature","properties":{"kind":"line"},"geometry":{"type":"LineString","coordinates":[[105.45,25.00],[105.46,25.10],[105.47,25.25]]}},
+                {"type":"Feature","properties":{"no":"点1","name":"旧点甲"},"geometry":{"type":"Point","coordinates":[105.452,25.02]}},
+                {"type":"Feature","properties":{"no":"点2","name":"旧点乙"},"geometry":{"type":"Point","coordinates":[105.460,25.11]}},
+                {"type":"Feature","properties":{"no":"点2","name":"重号丙"},"geometry":{"type":"Point","coordinates":[105.468,25.22]}}
+            ]
+        }).to_string();
+        std::fs::write(&tmp_gj, gj_txt).unwrap();
+        let gj_path = tmp_gj.to_string_lossy().to_string();
+        let lyr = tauri::async_runtime::block_on(soil_section_studio::commands::vector_layers(gj_path.clone())).unwrap()[0]["name"].as_str().unwrap().to_string();
+        let rl = use_line_impl(&mut st, &gj_path, &lyr).unwrap();
+        let _rp = use_points_impl(&mut st, &gj_path, &lyr).unwrap();
+        let r_imp = compute_impl(&mut st, json!({
+            "use_custom": false, "sample_interval_m": 100.0, "orientation": "as_line", "ve": null,
+            "line_index": 0, "point_name_field": "name", "point_no_field": "no",
+            "point_filter": {"mode": "all", "field": "", "value": "", "max_dist_m": 2000.0},
+            "zones": [], "points_override": []
+        })).unwrap();
+        let imp_pts = r_imp["points"].as_array().unwrap();
+        let nos: Vec<i64> = imp_pts.iter().map(|p| p["no"].as_i64().unwrap()).collect();
+        let nms: Vec<&str> = imp_pts.iter().map(|p| p["name"].as_str().unwrap_or("")).collect();
+        let uniq = nos.len() == 3 && { let mut s = nos.clone(); s.sort(); s.dedup(); s.len() == 3 };
+        let line_filtered = rl["lines"].as_array().unwrap().len() == 1;
+        ck!("旧版混存GeoJSON过滤幽灵点+解析点1去重", line_filtered && uniq && nms == vec!["旧点甲", "旧点乙", "重号丙"],
+            &format!("线={}条 点nos={:?} nms={:?}", rl["lines"].as_array().unwrap().len(), nos, nms));
+
+        // 导入模式切定向（ch_manual=false）不反向镜像点位
+        let ov_unmoved: Vec<serde_json::Value> = imp_pts.iter().map(|p| json!({
+            "no": p["no"], "name": p["name"], "elev": p["elev"], "ch_km": p["ch_km"],
+            "code": "OLD_CODE", "tz": p["tz"], "ts": p["ts"], "yl": p["yl"], "tl": p["tl"],
+            "admin": "", "lith": "", "geo": "", "color": "",
+            "ch_manual": false, "code_manual": false
+        })).collect();
+        let r_flip = compute_impl(&mut st, json!({
+            "use_custom": false, "sample_interval_m": 100.0, "orientation": "high_right", "ve": null,
+            "line_index": 0, "point_name_field": "name", "point_no_field": "no",
+            "point_filter": {"mode": "all", "field": "", "value": "", "max_dist_m": 2000.0},
+            "zones": [], "points_override": ov_unmoved, "color_level": "ts"
+        })).unwrap();
+        let fp = r_flip["points"].as_array().unwrap();
+        // 验证：未手工改码的旧 code("OLD_CODE") 已被新土属顺序号替换，且每个点坐标仍与原物理坐标一致
+        let p_a0 = imp_pts.iter().find(|p| p["name"] == "旧点甲").unwrap();
+        let p_a1 = fp.iter().find(|p| p["name"] == "旧点甲").unwrap();
+        let xy_same = (p_a0["xy"][0].as_f64().unwrap() - p_a1["xy"][0].as_f64().unwrap()).abs() < 1e-4
+            && (p_a0["xy"][1].as_f64().unwrap() - p_a1["xy"][1].as_f64().unwrap()).abs() < 1e-4;
+        let code_refreshed = fp.iter().all(|p| p["code"].as_str().unwrap_or("") != "OLD_CODE");
+        ck!("导入模式切定向不镜像+未手改旧码不锁死", xy_same && code_refreshed,
+            &format!("旧点甲xy一致={} 刷新ts码={}", xy_same, p_a1["code"]));
+        let _ = std::fs::remove_file(&tmp_gj);
+    }
+
     std::fs::write(fx_dir + r"\metas.json", serde_json::to_vec(&meta).unwrap()).unwrap();
 
     println!("\n===== 全功能自测: {}/{} PASS =====", pass, total);
