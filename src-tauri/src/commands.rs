@@ -1,5 +1,4 @@
 //! Tauri 命令层：数据源装载、断面计算、文件对话框/读写、内置表。
-use crate::builtin;
 use crate::gdal_ffi::{self, get, Envelope, GDT_FLOAT64, WKB_POINT};
 use crate::pipeline::*;
 use serde_json::{json, Value};
@@ -15,14 +14,17 @@ pub struct AppState {
     pub soil_src: Option<VectorSrc>,
     pub dem: Option<DemSrc>,
     pub custom_line: Option<(Vec<Vec<(f64, f64)>>, i32)>,
-    pub custom_points: Option<Vec<(f64, f64, String)>>,
+    pub custom_points: Option<(Vec<(f64, f64, String)>, i32)>,
     pub dem_image: Option<DemImage>,
 }
 
 pub type SharedState = Mutex<AppState>;
 
-fn zone_color_key(z: &Value) -> String {
-    let b = builtin::get();
+fn lock_st<'a>(s: &'a SharedState) -> std::sync::MutexGuard<'a, AppState> {
+    s.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn zone_color_key(b: &crate::builtin::Builtin, z: &Value) -> String {
     let k = z.get("color_key").and_then(|v| v.as_str()).unwrap_or("").to_string();
     if !k.is_empty() && b.color_by_name.contains_key(&k) { return k; }
     let nm = z.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -215,9 +217,9 @@ fn build_county(soil: &VectorSrc, base: &crate::builtin::Builtin) -> crate::buil
                 .unwrap_or_else(|| base.color_of_level("yl", "", "", nm, tl));
             colors.push(json!({"level": "亚类", "name": nm, "hex": col}));
         }
-        if let Some(c) = crate::builtin::ramp_color(tl, 2, 5) {
-            colors.push(json!({"level": "土类", "name": tl, "hex": c}));
-        }
+        let tl_col = crate::builtin::ramp_color(tl, 2, 5)
+            .unwrap_or_else(|| base.color_of_level("tl", "", "", "", tl));
+        colors.push(json!({"level": "土类", "name": tl, "hex": tl_col}));
     }
     let mut codes = Vec::new();
     for (i, item) in list.iter().enumerate() {
@@ -247,7 +249,7 @@ fn build_county(soil: &VectorSrc, base: &crate::builtin::Builtin) -> crate::buil
 pub async fn import_builtin(state: State<'_, SharedState>, path: String) -> Result<Value, String> {
     let txt = std::fs::read_to_string(&path).map_err(|e| format!("读取失败: {}", e))?;
     let v: Value = serde_json::from_str(&txt).map_err(|e| format!("JSON 解析失败: {}", e))?;
-    let mut st = state.lock().unwrap();
+    let mut st = lock_st(&state);
     let base = crate::builtin::get();
     let user_codes = v.get("codes").and_then(|x| x.as_array()).cloned().unwrap_or_default();
     let user_colors = v.get("colors").and_then(|x| x.as_array()).cloned().unwrap_or_default();
@@ -261,6 +263,7 @@ pub async fn import_builtin(state: State<'_, SharedState>, path: String) -> Resu
         (Value::Array(user_codes), Value::Array(user_colors))
     };
     st.builtin2 = Some(crate::builtin::build(codes, colors));
+    st.county = None;   // 换编码/色带表后区县缓存失效
     let b = st.builtin2.as_ref().unwrap();
     Ok(json!({ "codes": b.codes.as_array().map(|a| a.len()).unwrap_or(0),
                "colors": b.colors.as_array().map(|a| a.len()).unwrap_or(0) }))
@@ -269,7 +272,9 @@ pub async fn import_builtin(state: State<'_, SharedState>, path: String) -> Resu
 /// 恢复内置表
 #[tauri::command]
 pub async fn reset_builtin(state: State<'_, SharedState>) -> Result<(), String> {
-    state.lock().unwrap().builtin2 = None;
+    let mut st = lock_st(&state);
+    st.builtin2 = None;
+    st.county = None;
     Ok(())
 }
 
@@ -305,7 +310,7 @@ pub async fn vector_layers(path: String) -> Result<Vec<Value>, String> {
 
 #[tauri::command]
 pub async fn use_line(state: State<'_, SharedState>, path: String, layer: String) -> Result<Value, String> {
-    let mut st = state.lock().unwrap();
+    let mut st = lock_st(&state);
     use_line_impl(&mut st, &path, &layer)
 }
 
@@ -326,14 +331,16 @@ pub fn use_line_impl(st: &mut AppState, path: &str, layer: &str) -> Result<Value
                 }
             }
         };
-        // 地理坐标（4326/4490）的长度单位是度：转 CGCS2000 三度带米制后重算，
-        // 否则线长显示 ≈0（如 0.0001 km）
-        if let Some(epsg) = src.epsg {
-            if (epsg == 4326 || epsg == 4490) && !f.geom.is_null() {
-                let mut parts = line_parts(f.geom);
+        // 地理坐标系（含 4326/4490/4610/4214 及 WKT-only 地理系）长度单位是度：转 CGCS2000 三度带米制后重算
+        if src.geographic && !f.geom.is_null() {
+            let mut parts = line_parts(f.geom);
+            let all_lon: Vec<f64> = parts.iter().flatten().map(|p| p.0).collect();
+            if !all_lon.is_empty() {
+                let mean_lon = all_lon.iter().sum::<f64>() / all_lon.len() as f64;
+                let target = 4534 + ((mean_lon - 75.0) / 3.0).round().clamp(0.0, 20.0) as i32;
                 let mut total = 0.0;
                 for part in parts.iter_mut() {
-                    if geo_to_metric(g, part, epsg).is_ok() {
+                    if transform_xy_crs(g, src.epsg, &src.wkt, Some(target), "", part).is_ok() {
                         total += part.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum::<f64>();
                     }
                 }
@@ -356,7 +363,7 @@ pub fn use_line_impl(st: &mut AppState, path: &str, layer: &str) -> Result<Value
 
 #[tauri::command]
 pub async fn use_points(state: State<'_, SharedState>, path: String, layer: String) -> Result<Value, String> {
-    let mut st = state.lock().unwrap();
+    let mut st = lock_st(&state);
     use_points_impl(&mut st, &path, &layer)
 }
 
@@ -371,7 +378,7 @@ pub fn use_points_impl(st: &mut AppState, path: &str, layer: &str) -> Result<Val
 pub async fn use_soil(state: State<'_, SharedState>, path: String, layer: String,
                 tl: String, yl: String, ts: String, tz: String,
                 admin: String, lithology: String, geo: Option<String>) -> Result<Value, String> {
-    let mut st = state.lock().unwrap();
+    let mut st = lock_st(&state);
     use_soil_impl(&mut st, &path, &layer, &tl, &yl, &ts, &tz, &admin, &lithology, geo.as_deref().unwrap_or(""))
 }
 
@@ -382,28 +389,28 @@ pub fn use_soil_impl(st: &mut AppState, path: &str, layer: &str,
                      tl: &str, yl: &str, ts: &str, tz: &str,
                      admin: &str, lithology: &str, geo: &str) -> Result<Value, String> {
     let mut src = use_layer(path, layer)?;
-    // 将用户映射的字段名规范化为 TL/YL/TS/TZ/ADMIN/LITH
-    let mut tl = tl.to_string(); let mut yl = yl.to_string(); let mut ts = ts.to_string(); let mut tz = tz.to_string();
-    let remap = |src: &mut VectorSrc, from: &mut String, to: &str| {
-        if !from.is_empty() && from != to && src.fields.iter().any(|f| f == &*from) {
-            for f in src.feats.iter_mut() {
-                if let Some(v) = f.attrs.remove(&*from) {
-                    f.attrs.insert(to.to_string(), v);
+    // 将用户映射的字段名规范化为 TL/YL/TS/TZ/ADMIN/LITH/GEO（只读原表构建新 HashMap，支持同列多映射与交叉映射）
+    let mappings: [(&str, &str); 7] = [
+        (tl, "TL"), (yl, "YL"), (ts, "TS"), (tz, "TZ"),
+        (admin, "ADMIN"), (lithology, "LITH"), (geo, "GEO"),
+    ];
+    let has_field = |name: &str| !name.is_empty() && src.fields.iter().any(|f| f == name);
+    for f in src.feats.iter_mut() {
+        let mut next: std::collections::HashMap<String, String> = std::collections::HashMap::with_capacity(8);
+        for &k in &KEEP_SOIL {
+            if let Some(v) = f.attrs.get(k) {
+                next.insert(k.to_string(), v.clone());
+            }
+        }
+        for &(from, to) in &mappings {
+            if has_field(from) {
+                if let Some(v) = f.attrs.get(from) {
+                    next.insert(to.to_string(), v.clone());
                 }
             }
         }
-    };
-    remap(&mut src, &mut tl, "TL");
-    remap(&mut src, &mut yl, "YL");
-    remap(&mut src, &mut ts, "TS");
-    remap(&mut src, &mut tz, "TZ");
-    let mut admin = admin.to_string();
-    remap(&mut src, &mut admin, "ADMIN");
-    let mut lithology = lithology.to_string();
-    remap(&mut src, &mut lithology, "LITH");
-    let mut geo = geo.to_string();
-    remap(&mut src, &mut geo, "GEO");
-    for f in src.feats.iter_mut() { f.attrs.retain(|k, _| KEEP_SOIL.contains(&k.as_str())); }
+        f.attrs = next;
+    }
     src.disp = Some(crate::pipeline::build_soil_disp(get()?, &src)?);   // 地图显示缓存：粗级别几何 + 经纬度索引
     let out = json!({"fields": src.fields, "epsg": src.epsg, "count": src.feats.len(),
                      "pts": src.disp.as_ref().map(|d| d.npts).unwrap_or(0)});
@@ -414,35 +421,33 @@ pub fn use_soil_impl(st: &mut AppState, path: &str, layer: &str,
 
 #[tauri::command]
 pub async fn use_dem(state: State<'_, SharedState>, path: String) -> Result<Value, String> {
-    let mut st = state.lock().unwrap();
+    let mut st = lock_st(&state);
     use_dem_impl(&mut st, &path)
 }
 
 /// 点选查询：土壤图斑字段 + DEM 高程（地图工作台信息卡）
 #[tauri::command]
 pub async fn soil_query(state: State<'_, SharedState>, x: f64, y: f64, epsg: Option<i32>) -> Result<Value, String> {
-    let st = state.lock().unwrap();
+    let st = lock_st(&state);
     soil_query_impl(&st, x, y, epsg)
 }
 
 pub fn soil_query_impl(st: &AppState, x: f64, y: f64, epsg: Option<i32>) -> Result<Value, String> {
     let g = get()?;
-    let soil = st.soil_src.as_ref().ok_or("未加载土壤图")?;
-    // 输入坐标（默认 4326 经纬度）转土壤图 CRS
-    let (x, y) = {
-        let mut p = vec![(x, y)];
-        let src = epsg.or(Some(4326));
-        let dst = soil.epsg;
-        if transform_xy_crs(g, src, "", dst, &soil.wkt, &mut p).is_ok() { (p[0].0, p[0].1) } else { (p[0].0, p[0].1) }
-    };
-    let (tl, yl, ts, tz, admin, lith, geo) = match soil_at_exact_full(soil, x, y) {
-        Some(v) => v,
-        None => (String::new(), String::new(), String::new(), String::new(), String::new(), String::new(), String::new()),
+    let src_epsg = epsg.or(Some(4326));
+    // 输入坐标独立变换至土壤图 CRS 与 DEM CRS（支持仅加载 DEM 的自由编辑模式）
+    let (tl, yl, ts, tz, admin, lith, geo) = if let Some(soil) = st.soil_src.as_ref() {
+        let mut p = [(x, y)];
+        let _ = transform_xy_crs(g, src_epsg, "", soil.epsg, &soil.wkt, &mut p);
+        soil_at_exact_full(soil, p[0].0, p[0].1)
+            .unwrap_or((String::new(), String::new(), String::new(), String::new(), String::new(), String::new(), String::new()))
+    } else {
+        (String::new(), String::new(), String::new(), String::new(), String::new(), String::new(), String::new())
     };
     let mut elev = None;
     if let Some(dem) = st.dem.as_ref() {
-        let mut p = vec![(x, y)];
-        if transform_xy_crs(g, soil.epsg, &soil.wkt, dem.epsg, &dem.wkt, &mut p).is_ok() {
+        let mut p = [(x, y)];
+        if transform_xy_crs(g, src_epsg, "", dem.epsg, &dem.wkt, &mut p).is_ok() {
             elev = dem_sample(dem, p[0].0, p[0].1);
         }
     }
@@ -468,7 +473,7 @@ pub fn use_dem_impl(st: &mut AppState, path: &str) -> Result<Value, String> {
 /// 主计算命令：完整移植 make_sections.py 管线
 #[tauri::command]
 pub async fn compute_section(state: State<'_, SharedState>, req: Value) -> Result<Value, String> {
-    let mut st = state.lock().unwrap();
+    let mut st = lock_st(&state);
     compute_impl(&mut st, req)
 }
 
@@ -486,37 +491,33 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
     let use_custom = req.get("use_custom").and_then(|v| v.as_bool()).unwrap_or(false);
 
     // ---- 线来源：自定义绘制线 或 图层线 ----
-    let (mut parts, mut line_epsg, mut line_wkt): (Vec<Vec<(f64, f64)>>, Option<i32>, String) = if use_custom {
+    let (mut parts, mut line_epsg, mut line_wkt, line_geo): (Vec<Vec<(f64, f64)>>, Option<i32>, String, bool) = if use_custom {
         let c = st.custom_line.as_ref().ok_or("尚未在地图工作台绘制断面线")?;
         let parts = c.0.clone();
         if parts.is_empty() || parts.iter().any(|p| p.len() < 2) {
             return Err("绘制的断面线点数不足".into());
         }
-        (parts, Some(c.1), String::new())
+        (parts, Some(c.1), String::new(), false)
     } else {
         let line_src = st.line_src.as_ref().ok_or("未加载断面线")?;
         let line_feat = line_src.feats.get(line_index).ok_or("断面线索引无效")?;
-        if line_feat.geom.is_null() {
-            return Err("断面线几何为空".into());
+        if line_feat.geom.is_null() || !is_line_geom(g, line_feat.geom) {
+            return Err("所选要素不是有效断面线几何".into());
         }
-        (line_parts(line_feat.geom), line_src.epsg, line_src.wkt.clone())
+        (line_parts(line_feat.geom), line_src.epsg, line_src.wkt.clone(), line_src.geographic)
     };
-    // 导入线若为地理坐标（4326/4490）→ 合并所有部件质心统一选一个 CGCS2000 三度带米制，避免 MultiLineString 跨带分裂
-    if !use_custom {
-        if let Some(epsg) = line_epsg {
-            if epsg == 4326 || epsg == 4490 {
-                let all_lon: Vec<f64> = parts.iter().flatten().map(|p| p.0).collect();
-                if !all_lon.is_empty() {
-                    let mean_lon = all_lon.iter().sum::<f64>() / all_lon.len() as f64;
-                    let z = ((mean_lon - 75.0) / 3.0).round().clamp(0.0, 20.0) as i32;
-                    let target = 4534 + z;
-                    for p in parts.iter_mut() {
-                        transform_xy(g, Some(epsg), Some(target), p)?;
-                    }
-                    line_epsg = Some(target);
-                    line_wkt.clear();
-                }
+    // 导入线若为地理坐标系（含 4326/4490/4610/4214 及 WKT 地理系）→ 合并所有部件质心统一转 CGCS2000 三度带米制
+    if !use_custom && line_geo {
+        let all_lon: Vec<f64> = parts.iter().flatten().map(|p| p.0).collect();
+        if !all_lon.is_empty() {
+            let mean_lon = all_lon.iter().sum::<f64>() / all_lon.len() as f64;
+            let z = ((mean_lon - 75.0) / 3.0).round().clamp(0.0, 20.0) as i32;
+            let target = 4534 + z;
+            for p in parts.iter_mut() {
+                transform_xy_crs(g, line_epsg, &line_wkt, Some(target), "", p)?;
             }
+            line_epsg = Some(target);
+            line_wkt.clear();
         }
     }
     if parts.is_empty() {
@@ -600,34 +601,36 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
     let elev_s = if smooth_half >= 1 { moving_avg(&elev, 2 * smooth_half + 1) } else { elev.clone() };   // 容差 0 = 不平滑
     let ch_arr: Vec<f64> = stations.iter().map(|(c, _, _)| *c).collect();
 
-    let e_end = |i: usize| -> f64 {
-        elev.get(i).copied().unwrap_or(0.0)
-    };
-    // ---- 定向 ----
+    // ---- 定向（对比原始线两端高程，不受外延长度影响）----
+    let i_orig_start = n_ext.min(elev.len().saturating_sub(1));
+    let i_orig_end = elev.len().saturating_sub(1 + n_ext);
+    let e_start = elev.get(i_orig_start).copied().unwrap_or(0.0);
+    let e_last = elev.get(i_orig_end).copied().unwrap_or(0.0);
     let flip = match orientation.as_str() {
-        "high_right" => e_end(0) > *elev.last().unwrap_or(&0.0),
+        "high_right" => e_start > e_last,
         "as_line" => false,
-        _ => e_end(0) < *elev.last().unwrap_or(&0.0), // high_left 默认
+        _ => e_start < e_last, // high_left 默认
     };
-    let (ch_arr, elev, elev_s, dem_pts): (Vec<f64>, Vec<f64>, Vec<f64>, Vec<(f64, f64)>) = if flip {
+    let (ch_arr, elev, elev_s, dem_pts, st_xy): (Vec<f64>, Vec<f64>, Vec<f64>, Vec<(f64, f64)>, Vec<(f64, f64)>) = if flip {
         (
             ch_arr.iter().rev().map(|c| total - c).collect(),
             elev.iter().rev().copied().collect(),
             elev_s.iter().rev().copied().collect(),
             dem_pts.iter().rev().copied().collect(),
+            stations.iter().rev().map(|(_, x, y)| (*x, *y)).collect(),
         )
     } else {
-        (ch_arr, elev, elev_s, dem_pts)
+        (ch_arr, elev, elev_s, dem_pts, stations.iter().map(|(_, x, y)| (*x, *y)).collect())
     };
 
-    // 方位角（定向后原始线首尾；跳过两端外延点，保持全线方向语义）
+    // 方位角（取米制线坐标首尾，避免地理坐标 DEM 经度未乘 cos(lat) 导致 ~10° 偏差）
     let az = {
-        let n = dem_pts.len();
+        let n = st_xy.len();
         let i0 = n_ext.min(n.saturating_sub(1));
         let i1 = n.saturating_sub(1 + n_ext);
         if i1 > i0 {
-            let (x0, y0) = dem_pts[i0];
-            let (x1, y1) = dem_pts[i1];
+            let (x0, y0) = st_xy[i0];
+            let (x1, y1) = st_xy[i1];
             (x1 - x0).atan2(y1 - y0).to_degrees().rem_euclid(360.0)
         } else { 0.0 }
     };
@@ -641,11 +644,11 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
     let fvalue = s(&filter, "value");
     let max_dist = f_opt(&filter, "max_dist_m").unwrap_or(600.0);
 
-    // 编码方案：province=全省统一（默认）/ county=区县重编（按当前土壤图土种面积，缓存至换图）
-    let scheme_tbl: &crate::builtin::Builtin = if s(&req, "code_scheme") == "county" {
+    // 编码方案：province=全省统一（默认）/ county=区县重编（按当前土壤图土种面积，缓存至换图；无土壤图时退回全省表）
+    let scheme_tbl: &crate::builtin::Builtin = if s(&req, "code_scheme") == "county" && st.soil_src.is_some() {
         if st.county.is_none() {
             let built = {
-                let soil = st.soil_src.as_ref().ok_or("未加载土壤图")?;
+                let soil = st.soil_src.as_ref().unwrap();
                 build_county(soil, blt(&st))
             };
             st.county = Some(built);
@@ -656,14 +659,17 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
     };
     let color_level_s = s(&req, "color_level");
     let color_level = match color_level_s.as_str() { "ts" | "yl" | "tl" => color_level_s.as_str(), _ => "tz" };
-    let soil_src = st.soil_src.as_ref().ok_or("未加载土壤图")?;
+    let soil_src = st.soil_src.as_ref();
+    let no_points = req.get("no_points").and_then(|v| v.as_bool()).unwrap_or(false);
     struct RawPt { x: f64, y: f64, name: String, no: Option<i64>, keep: bool, admin: String, lith: String }
-    let raw_points: Vec<RawPt> = if use_custom {
-        st.custom_points.as_ref().map(|v| v.iter().enumerate().map(|(i, (x, y, nm))|
+    let custom_pts_epsg = st.custom_points.as_ref().map(|c| c.1);
+    let raw_points: Vec<RawPt> = if no_points {
+        Vec::new()
+    } else if use_custom {
+        st.custom_points.as_ref().map(|(v, _)| v.iter().enumerate().map(|(i, (x, y, nm))|
             RawPt { x: *x, y: *y, name: if nm.is_empty() { format!("地点{}", i + 1) } else { nm.clone() }, no: None, keep: true, admin: String::new(), lith: String::new() }
-        ).collect()).ok_or("尚未在地图工作台布点")?
-    } else {
-        let point_src = st.point_src.as_ref().ok_or("未加载断面点")?;
+        ).collect()).unwrap_or_default()
+    } else if let Some(point_src) = st.point_src.as_ref() {
         point_src.feats.iter().enumerate().filter_map(|(i, pf)| {
             let (px, py) = point_xy_of(g, pf.geom)?;   // 过滤混在同文件里的线/面几何，防止幽灵点
             let keep = if fmode == "field" {
@@ -681,6 +687,8 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
                 lith: pf.attrs.get("LITH").cloned().unwrap_or_default(),
             })
         }).collect()
+    } else {
+        Vec::new()
     };
 
     struct MPt {
@@ -695,8 +703,12 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
     for (i, rp) in raw_points.iter().enumerate() {
         if !rp.keep { continue; }
         let mut arr = [(rp.x, rp.y)];
-        // 点 CRS -> 线 CRS（兼容 WKT-only 图层）
-        if !use_custom {
+        // 点 CRS -> 线 CRS（自绘点先布点后画线可能跨 3° 带，不同 EPSG 时自动对齐）
+        if use_custom {
+            if custom_pts_epsg != line_epsg {
+                transform_xy(g, custom_pts_epsg, line_epsg, &mut arr)?;
+            }
+        } else {
             let psrc = st.point_src.as_ref().unwrap();
             transform_xy_crs(g, psrc.epsg, &psrc.wkt, line_epsg, &line_wkt, &mut arr)?;
         }
@@ -707,10 +719,14 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
         if fmode != "field" && d > max_dist { continue; }
         // 点已转至线 CRS，土壤/DEM 查询均以线 CRS（含 WKT）为基准
         let pt_epsg = line_epsg;
-        let mut sp = [(px, py)];
-        transform_xy_crs(g, pt_epsg, &line_wkt, soil_src.epsg, &soil_src.wkt, &mut sp)?;
-        let (tl, yl, ts, tz, pgeo) = soil_at(soil_src, sp[0].0, sp[0].1)
-            .unwrap_or((String::new(), String::new(), String::new(), String::new(), String::new()));
+        let (tl, yl, ts, tz, pgeo) = if let Some(soil_src) = soil_src {
+            let mut sp = [(px, py)];
+            transform_xy_crs(g, pt_epsg, &line_wkt, soil_src.epsg, &soil_src.wkt, &mut sp)?;
+            soil_at(soil_src, sp[0].0, sp[0].1)
+                .unwrap_or((String::new(), String::new(), String::new(), String::new(), String::new()))
+        } else {
+            (String::new(), String::new(), String::new(), String::new(), String::new())
+        };
         // 点 CRS -> DEM CRS 取高程
         let mut dp = [(px, py)];
         transform_xy_crs(g, pt_epsg, &line_wkt, dem.epsg, &dem.wkt, &mut dp)?;
@@ -787,15 +803,26 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
         for r in rows {
             let no = match i_opt(r, "no") { Some(v) => v, None => continue };
             if seen.contains(&no) { continue; }
+            seen.push(no);   // 防止重复新增同编号行
             let (tl_v, yl_v, ts_v, tz) = (s(r, "tl"), s(r, "yl"), s(r, "ts"), s(r, "tz"));
-            let ch_new = to_orig(f_opt(r, "ch_km").unwrap_or(0.0) * 1000.0);
+            let ch_new = to_orig(f_opt(r, "ch_km").unwrap_or(0.0) * 1000.0).clamp(0.0, total);
+            let code_manual = r.get("code_manual").and_then(|v| v.as_bool()).unwrap_or(true);
+            let code_v = if code_manual && !s(r, "code").is_empty() {
+                s(r, "code")
+            } else {
+                scheme_tbl.code_of_level(color_level, &tz, &ts_v, &yl_v, &tl_v).unwrap_or_default()
+            };
+            let color_v = {
+                let c = s(r, "color");
+                if c.starts_with('#') { c } else { scheme_tbl.color_of_level(color_level, &tz, &ts_v, &yl_v, &tl_v) }
+            };
             kept.push(MPt {
                 no,
                 name: s(r, "name"),
                 ch: ch_new,
                 elev: f_opt(r, "elev"),
-                code: if s(r, "code").is_empty() { scheme_tbl.code_of_level(color_level, &tz, &ts_v, &yl_v, &tl_v).unwrap_or_default() } else { s(r, "code") },
-                color: scheme_tbl.color_of_level(color_level, &tz, &ts_v, &yl_v, &tl_v),
+                code: code_v,
+                color: color_v,
                 tl: tl_v, yl: yl_v, ts: ts_v, tz,
                 admin: s(r, "admin"), lith: s(r, "lith"), geo: s(r, "geo"),
                 // 新增行只有里程没有坐标：按线上里程补出位置，供地图定位
@@ -814,13 +841,12 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
     }
     bounds.push(total);
 
-    // 定向翻转：地形序列已左右对调（图面左端 = 原线终点），断面点与分段须一并镜像到图面坐标
-    // （里程自图面左端起算），否则翻转断面的点位/土种色带与地形线左右错位
+    // 定向翻转：地形序列已左右对调（图面左端 = 原线终点），断面点与分段一并反序镜像（保留同里程点与分段的严格对应）
     if flip {
         for m in members.iter_mut() {
             m.ch = (total - m.ch).clamp(0.0, total);
         }
-        members.sort_by(|a, b| a.ch.partial_cmp(&b.ch).unwrap_or(std::cmp::Ordering::Equal));
+        members.reverse();
         bounds.reverse();
         for b in bounds.iter_mut() {
             *b = total - *b;
@@ -873,10 +899,27 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
             "emin": emin, "emean": mean_e, "emax": emax,
         }));
     }
+    // 0 断面点（纯断面线自由编辑模式）：生成 1 个全程默认可编辑分段，用户可自由拆分、改色、改名
+    if members.is_empty() {
+        let mut emin = f64::MAX; let mut emax = f64::MIN; let mut esum = 0.0; let mut en = 0.0;
+        for (i, c) in ch_arr.iter().enumerate() {
+            if *c >= 0.0 && *c <= total {
+                emin = emin.min(elev[i]); emax = emax.max(elev[i]);
+                esum += elev[i]; en += 1.0;
+            }
+        }
+        if en == 0.0 { emin = 0.0; emax = 0.0; esum = 0.0; en = 1.0; }
+        segs_json.push(json!({
+            "x0_km": 0.0, "x1_km": total / 1000.0,
+            "no": 0, "code": "", "tz": "", "ts": "", "yl": "", "tl": "",
+            "color": "#cbd5e1", "admin": "", "lith": "", "geo": "",
+            "emin": emin, "emean": esum / en, "emax": emax,
+        }));
+    }
 
-    // ---- 沿线真实土壤带采样（最多 ~240 点，供参考条与按土种变化智能布点使用）----
+    // ---- 沿线真实土壤带采样（最多 ~240 点，供参考条与按土种变化智能布点使用；无土壤图时跳过）----
     let mut soil_strip_json: Vec<Value> = Vec::new();
-    {
+    if let Some(soil_src) = soil_src {
         let n_all = ch_arr.len();
         let i_lo = n_ext.min(n_all);
         let i_hi = n_all.saturating_sub(n_ext).max(i_lo);
@@ -937,14 +980,15 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
     let e_span = (e_max - e_min).max(1.0);
     let ve = ve_mode.filter(|v| *v >= 1.0).unwrap_or_else(|| nice_ve(0.35 * total / e_span));
 
+    let bl_z = blt(st);
     let mut zones_json = Vec::new();
     if let Some(zs) = req.get("zones").and_then(|v| v.as_array()) {
         for z in zs {
             let z0 = match f_opt(z, "elev") { Some(v) => v, None => continue };
-zones_json.push(json!({
-                    "elev": z0, "name": s(z, "name"),
-                    "color": blt(st).color_of_ov(&zone_color_key(z), "", "", ""),
-                }));
+            zones_json.push(json!({
+                "elev": z0, "name": s(z, "name"),
+                "color": bl_z.color_of_ov(&zone_color_key(bl_z, z), "", "", ""),
+            }));
         }
     }
 
@@ -1103,7 +1147,7 @@ pub async fn set_custom_line(state: State<'_, SharedState>, mut pts: Vec<(f64, f
         return Err("断面线长度为 0".into());
     }
     let n = pts.len();
-    state.lock().unwrap().custom_line = Some((vec![pts], epsg));
+    lock_st(&state).custom_line = Some((vec![pts], epsg));
     Ok(json!({"vertices": n, "length_km": (len_m / 1000.0 * 100.0).round() / 100.0}))
 }
 
@@ -1111,12 +1155,12 @@ pub async fn set_custom_line(state: State<'_, SharedState>, mut pts: Vec<(f64, f
 pub async fn set_custom_points(state: State<'_, SharedState>, mut pts: Vec<(f64, f64)>, names: Vec<String>, epsg: i32) -> Result<Value, String> {
     if pts.is_empty() {
         // 空数组 = 清空已存自绘点（剖面无点时防旧数据残留）
-        state.lock().unwrap().custom_points = None;
+        lock_st(&state).custom_points = None;
         return Ok(json!({ "count": 0 }));
     }
     let g = get()?;
     // 若已存在自绘断面线，强制投影到与断面线相同的三度带 EPSG，避免跨 3° 分带边界偏移 ~300 km
-    let line_epsg = state.lock().unwrap().custom_line.as_ref().map(|c| c.1);
+    let line_epsg = lock_st(&state).custom_line.as_ref().map(|c| c.1);
     let target_epsg = if let Some(le) = line_epsg {
         if epsg != le {
             transform_xy(&g, Some(epsg), Some(le), &mut pts)?;
@@ -1129,13 +1173,13 @@ pub async fn set_custom_points(state: State<'_, SharedState>, mut pts: Vec<(f64,
         .map(|(i, (x, y))| (x, y, names.get(i).cloned().unwrap_or_else(|| format!("地点{}", i + 1))))
         .collect();
     let n = v.len();
-    state.lock().unwrap().custom_points = Some(v);
+    lock_st(&state).custom_points = Some((v, target_epsg));
     Ok(json!({"count": n, "epsg": target_epsg}))
 }
 
 #[tauri::command]
 pub fn clear_custom(state: State<'_, SharedState>) -> Result<(), String> {
-    let mut st = state.lock().unwrap();
+    let mut st = lock_st(&state);
     st.custom_line = None;
     st.custom_points = None;
     Ok(())
@@ -1144,14 +1188,14 @@ pub fn clear_custom(state: State<'_, SharedState>) -> Result<(), String> {
 /// 地图工作台底图：DEM 降采样网格 + 土类栅格 + 已有线/点叠加（均为 DEM 坐标系）
 #[tauri::command]
 pub async fn map_overview(state: State<'_, SharedState>, grid_w: Option<u32>) -> Result<Value, String> {
-    let st = state.lock().unwrap();
+    let st = lock_st(&state);
     map_overview_impl(&st, grid_w)
 }
 
 pub fn map_overview_impl(st: &AppState, grid_w: Option<u32>) -> Result<Value, String> {
     let bl = blt(st);
     let dem = st.dem.as_ref().ok_or("未加载 DEM")?;
-    let soil = st.soil_src.as_ref().ok_or("未加载土壤图")?;
+    let soil_opt = st.soil_src.as_ref();
     let g = get()?;
     let w = grid_w.unwrap_or(480).clamp(120, 1024) as i32;
     let h = ((w as f64) * (dem.ysize as f64 * dem.gt[5].abs()) / (dem.xsize as f64 * dem.gt[1])).round().max(1.0) as i32;
@@ -1164,37 +1208,39 @@ pub fn map_overview_impl(st: &AppState, grid_w: Option<u32>) -> Result<Value, St
         if rc != 0 {
             return Err("DEM 读取失败".into());
         }
-        let cell_w = dem.gt[1] * dem.xsize as f64 / w as f64;
-        let cell_h = dem.gt[5].abs() * dem.ysize as f64 / h as f64;
-        let x0 = dem.gt[0] + cell_w / 2.0;
-        let y0 = dem.gt[3] - cell_h / 2.0;
-        let mut centers: Vec<(f64, f64)> = Vec::with_capacity((w * h) as usize);
-        for r in 0..h {
-            for c in 0..w {
-                centers.push((x0 + c as f64 * cell_w, y0 - r as f64 * cell_h));
-            }
-        }
-        let mut cs = centers.clone();
-        transform_xy(g, dem.epsg, soil.epsg, &mut cs)?;
-
-        // 土类编号（与要素顺序一致）；格心点命中的图斑经空间索引查找（十万级图斑毫秒级）
         let mut tl_names: Vec<String> = Vec::new();
-        let mut tl_code: std::collections::HashMap<String, u8> = std::collections::HashMap::new();
-        for f in soil.feats.iter() {
-            if f.geom.is_null() { continue; }
-            let tl = f.attrs.get("TL").cloned().unwrap_or_default();
-            tl_code.entry(tl.clone()).or_insert_with(|| { tl_names.push(tl); tl_names.len() as u8 });
-        }
-        let pt_geom = (g.f.ogr_g_create_geometry)(WKB_POINT);
         let mut soil_grid = vec![0u8; (w * h) as usize];
-        for (i, (cx, cy)) in cs.iter().enumerate() {
-            (g.f.ogr_g_add_point_2d)(pt_geom, *cx, *cy);
-            if let Some(fi) = crate::pipeline::soil_hit_idx(g, soil, pt_geom, *cx, *cy) {
-                let tl = soil.feats[fi].attrs.get("TL").cloned().unwrap_or_default();
-                if let Some(c) = tl_code.get(&tl) { soil_grid[i] = *c; }
+        if let Some(soil) = soil_opt {
+            let cell_w = dem.gt[1] * dem.xsize as f64 / w as f64;
+            let cell_h = dem.gt[5].abs() * dem.ysize as f64 / h as f64;
+            let x0 = dem.gt[0] + cell_w / 2.0;
+            let y0 = dem.gt[3] - cell_h / 2.0;
+            let mut centers: Vec<(f64, f64)> = Vec::with_capacity((w * h) as usize);
+            for r in 0..h {
+                for c in 0..w {
+                    centers.push((x0 + c as f64 * cell_w, y0 - r as f64 * cell_h));
+                }
             }
+            let mut cs = centers.clone();
+            transform_xy_crs(g, dem.epsg, &dem.wkt, soil.epsg, &soil.wkt, &mut cs)?;
+
+            // 土类编号（与要素顺序一致）；格心点命中的图斑经空间索引查找（十万级图斑毫秒级）
+            let mut tl_code: std::collections::HashMap<String, u8> = std::collections::HashMap::new();
+            for f in soil.feats.iter() {
+                if f.geom.is_null() { continue; }
+                let tl = f.attrs.get("TL").cloned().unwrap_or_default();
+                tl_code.entry(tl.clone()).or_insert_with(|| { tl_names.push(tl); tl_names.len() as u8 });
+            }
+            let pt_geom = (g.f.ogr_g_create_geometry)(WKB_POINT);
+            for (i, (cx, cy)) in cs.iter().enumerate() {
+                (g.f.ogr_g_add_point_2d)(pt_geom, *cx, *cy);
+                if let Some(fi) = crate::pipeline::soil_hit_idx(g, soil, pt_geom, *cx, *cy) {
+                    let tl = soil.feats[fi].attrs.get("TL").cloned().unwrap_or_default();
+                    if let Some(c) = tl_code.get(&tl) { soil_grid[i] = *c; }
+                }
+            }
+            (g.f.ogr_g_destroy)(pt_geom);
         }
-        (g.f.ogr_g_destroy)(pt_geom);
 
         // 叠加：已加载线/点（转 DEM CRS）
         let mut lines_arr: Vec<Vec<(f64, f64)>> = Vec::new();
@@ -1227,12 +1273,11 @@ pub fn map_overview_impl(st: &AppState, grid_w: Option<u32>) -> Result<Value, St
             }
             parts2.concat()
         });
-        let custom_points = st.custom_points.as_ref().map(|v| {
+        let custom_points = st.custom_points.as_ref().map(|(v, ep)| {
             let mut pts: Vec<(f64, f64, String)> = v.clone();
-            let ep = st.custom_line.as_ref().map(|c| c.1);
             for (x, y, _nm) in pts.iter_mut() {
                 let mut arr = [(*x, *y)];
-                transform_xy(g, ep, Some(4326), &mut arr).ok();
+                transform_xy(g, Some(*ep), Some(4326), &mut arr).ok();
                 *x = arr[0].0; *y = arr[0].1;
             }
             pts
@@ -1264,7 +1309,7 @@ pub fn map_overview_impl(st: &AppState, grid_w: Option<u32>) -> Result<Value, St
 
 #[tauri::command]
 pub async fn builtin_tables(state: State<'_, SharedState>) -> Result<Value, String> {
-    let st = state.lock().unwrap();
+    let st = lock_st(&state);
     let b = blt(&st);
     let county = st.county.as_ref().map(|c| json!({"codes": c.codes, "colors": c.colors}));
     Ok(json!({"codes": b.codes, "colors": b.colors, "tl_names": b.tl_names, "county": county}))
@@ -1275,7 +1320,14 @@ pub async fn dlg_open(app: tauri::AppHandle, title: String, filter_name: String,
                       pick_dir: Option<bool>) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
     let strip = |p: tauri_plugin_dialog::FilePath| {
-        p.to_string().trim_start_matches(r"\\?\").to_string()
+        let s = p.to_string();
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{}", rest)
+        } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+            rest.to_string()
+        } else {
+            s
+        }
     };
     if pick_dir.unwrap_or(false) {
         app.dialog().file().set_title(title).blocking_pick_folder().map(strip)
@@ -1297,7 +1349,14 @@ pub async fn dlg_open(app: tauri::AppHandle, title: String, filter_name: String,
 pub async fn dlg_save(app: tauri::AppHandle, title: String, default_name: String, filter_name: String, filter_ext: String) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
     let strip = |p: tauri_plugin_dialog::FilePath| {
-        p.to_string().trim_start_matches(r"\\?\").to_string()
+        let s = p.to_string();
+        if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+            format!(r"\\{}", rest)
+        } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+            rest.to_string()
+        } else {
+            s
+        }
     };
     let exts: Vec<String> = filter_ext.split(';')
         .map(|s| s.trim().trim_start_matches("*.").trim_start_matches('*').trim().to_string())
@@ -1357,7 +1416,8 @@ pub async fn export_shp(base_path: String, name: String,
                 let fc = CString::new(*fname).unwrap();
                 let fd = (g.f.ogr_fld_create)(fc.as_ptr() as *const u8, OFT_STRING);
                 (g.f.ogr_fld_set_width)(fd, 254);
-                (g.f.ogr_l_create_field)(layer, fd, 1);   // GDAL3 layer defn 已 sealed：字段经 OGR_L_CreateField 添加
+                (g.f.ogr_l_create_field)(layer, fd, 1);   // GDAL3 内部拷贝字段定义，调用方须释放 fd
+                (g.f.ogr_fld_destroy)(fd);
             }
             for (coords, attrs) in feats {
                 let f = (g.f.ogr_f_create)(defn);
@@ -1375,21 +1435,23 @@ pub async fn export_shp(base_path: String, name: String,
             (g.f.ogr_ds_destroy)(ds);
             Ok(())
         };
+        let mut res: Result<(), String> = Ok(());
         if line.len() >= 2 {
             // ESRI Shapefile 驱动要求数据源路径带 .shp 后缀（否则创建为目录型数据源）
             let pth = format!("{}-断面线.shp", base);
-            write_layer(&pth, "line", WKB_LINESTRING, &["profile", "kind"], &[(line.clone(), vec![name.clone(), "断面线".to_string()])])?;
-            wrote.push(pth);
+            res = write_layer(&pth, "line", WKB_LINESTRING, &["profile", "kind"], &[(line.clone(), vec![name.clone(), "断面线".to_string()])]);
+            if res.is_ok() { wrote.push(pth); }
         }
-        if !points.is_empty() {
+        if res.is_ok() && !points.is_empty() {
             let pth = format!("{}-断面点.shp", base);
             let feats: Vec<(Vec<(f64, f64)>, Vec<String>)> = points.iter().enumerate()
                 .map(|(i, (x, y, nm))| (vec![(*x, *y)], vec![name.clone(), (i + 1).to_string(), nm.clone()]))
                 .collect();
-            write_layer(&pth, "point", WKB_POINT, &["profile", "no", "name"], &feats)?;
-            wrote.push(pth);
+            res = write_layer(&pth, "point", WKB_POINT, &["profile", "no", "name"], &feats);
+            if res.is_ok() { wrote.push(pth); }
         }
         (g.f.osr_destroy_srs)(srs);
+        res?;
         Ok(json!({"files": wrote}))
     }
 }
@@ -1420,7 +1482,7 @@ pub fn read_text_file(path: String) -> Result<String, String> {
 /// 此前把整层拼成一个 GeoJSON 文本经 IPC 传给界面解析：十万级图斑时文本上 GB，界面直接卡死
 #[tauri::command]
 pub async fn soil_view(state: State<'_, SharedState>, bbox: Option<Vec<f64>>, tol_m: Option<f64>) -> Result<tauri::ipc::Response, String> {
-    let st = state.lock().unwrap();
+    let st = lock_st(&state);
     Ok(tauri::ipc::Response::new(soil_view_impl(&st, bbox, tol_m)?))
 }
 
@@ -1447,7 +1509,7 @@ pub fn soil_view_impl(st: &AppState, bbox: Option<Vec<f64>>, tol_m: Option<f64>)
 /// 线/点图层坐标提取（转 4326 注入地图）；返回 LineString/MultiLineString 与 Point 集合
 #[tauri::command]
 pub async fn layer_geojson(state: State<'_, SharedState>, kind: String) -> Result<Value, String> {
-    let st = state.lock().unwrap();
+    let st = lock_st(&state);
     let g = get()?;
     let src = if kind == "line" { st.line_src.as_ref() } else { st.point_src.as_ref() };
     let src = src.ok_or("未装载图层")?;
@@ -1459,6 +1521,7 @@ pub async fn layer_geojson(state: State<'_, SharedState>, kind: String) -> Resul
             let gc = (g.f.ogr_g_get_geometry_count)(f.geom);
             let pc = (g.f.ogr_g_get_point_count)(f.geom);
             if kind == "line" {
+                if !is_line_geom(g, f.geom) { continue; }
                 // 线要素：取每部分折线
                 let collect = |geom: crate::gdal_ffi::HGeom, out: &mut Vec<(f64, f64)>| {
                     let n = (g.f.ogr_g_get_point_count)(geom);
@@ -1524,7 +1587,7 @@ unsafe impl Sync for DemImage {}
 /// DEM 全图单次渲染（高程色带 + 山体阴影 → PNG；MapLibre image source，GPU 缩放）
 #[tauri::command]
 pub async fn get_dem_image(state: State<'_, SharedState>) -> Result<Value, String> {
-    let mut st = state.lock().unwrap();
+    let mut st = lock_st(&state);
     get_dem_image_impl_mut(&mut st)
 }
 
@@ -1557,7 +1620,7 @@ fn get_dem_image_impl_mut(st: &mut AppState) -> Result<Value, String> {
 
 #[tauri::command]
 pub async fn get_dem_png(state: State<'_, SharedState>) -> Result<tauri::ipc::Response, String> {
-    let mut st = state.lock().unwrap();
+    let mut st = lock_st(&state);
     if st.dem_image.is_none() {
         let di = build_dem_image(&st)?;
         st.dem_image = Some(di);
@@ -1569,35 +1632,52 @@ pub async fn get_dem_png(state: State<'_, SharedState>) -> Result<tauri::ipc::Re
 fn build_dem_image(st: &AppState) -> Result<DemImage, String> {
     let g = get()?;
     let dem = st.dem.as_ref().ok_or("未加载 DEM")?;
-    let w = 2048u32.min(dem.xsize.max(256) as u32);
-    let h = ((w as f64) * (dem.ysize as f64) / (dem.xsize as f64)).round().max(64.0) as u32;
+    if dem.xsize <= 0 || dem.ysize <= 0 {
+        return Err("DEM 尺寸无效".into());
+    }
+    // 同步限制长边 ≤ 2048，防狭长栅格 OOM
+    let scale = (2048.0 / (dem.xsize.max(dem.ysize) as f64)).min(1.0);
+    let w = ((dem.xsize as f64 * scale).round() as u32).clamp(64, 2048);
+    let h = ((dem.ysize as f64 * scale).round() as u32).clamp(64, 2048);
+    let is_nd = |v: f64| -> bool {
+        !v.is_finite() || dem.nodata.map(|nd| nd.is_finite() && (v - nd).abs() <= (nd.abs() * 1e-6).max(1e-6)).unwrap_or(false)
+    };
     unsafe {
         let mut buf = vec![0f64; (w * h) as usize];
         let rc = (g.f.gdal_raster_io)(dem.band, 0, 0, 0, dem.xsize, dem.ysize,
             buf.as_mut_ptr() as *mut std::ffi::c_void, w as i32, h as i32, GDT_FLOAT64, 0, 0);
         if rc != 0 { return Err("DEM 读取失败".into()); }
         let (mut lo, mut hi) = (f64::MAX, f64::MIN);
-        for v in buf.iter() {
-            if v.is_nan() || dem.nodata.map(|nd| (v - nd).abs() < 1e-6).unwrap_or(false) { continue; }
-            lo = lo.min(*v); hi = hi.max(*v);
+        for &v in buf.iter() {
+            if is_nd(v) { continue; }
+            lo = lo.min(v); hi = hi.max(v);
         }
         if lo > hi { lo = 0.0; hi = 1.0; }
         let e_span = (hi - lo).max(1e-6);
         const RAMP: [[f64; 3]; 6] = [[38., 92., 58.], [92., 140., 62.], [168., 186., 90.], [214., 196., 118.], [176., 138., 90.], [222., 214., 198.]];
         let mut rgba = vec![255u8; (w * h * 4) as usize];
-        let cw = (dem.gt[1] * dem.xsize as f64) / w as f64;
-        let ch = (dem.gt[5].abs() * dem.ysize as f64) / h as f64;
-        let zs = |r: usize, c: usize| buf.get(r * w as usize + c).copied().unwrap_or(f64::NAN);
+        // 地理坐标 DEM（像素单位为度）将像元宽高换算为米，避免山体阴影坡度夸大 10 万倍失真
+        let raw_cw = (dem.gt[1].abs() * dem.xsize as f64) / w as f64;
+        let raw_ch = (dem.gt[5].abs() * dem.ysize as f64) / h as f64;
+        let is_geo_dem = matches!(dem.epsg, Some(4326 | 4490 | 4214 | 4610))
+            || (raw_cw < 0.1 && raw_ch < 0.1 && dem.gt[0].abs() <= 180.0 && dem.gt[3].abs() <= 90.0);
+        let mid_lat = (dem.gt[3] + dem.gt[5] * dem.ysize as f64 * 0.5).clamp(-85.0, 85.0);
+        let cw = (if is_geo_dem { raw_cw * 111_320.0 * mid_lat.to_radians().cos().abs().max(0.1) } else { raw_cw }).max(1e-6);
+        let ch = (if is_geo_dem { raw_ch * 111_320.0 } else { raw_ch }).max(1e-6);
+        let zs = |r: usize, c: usize, fb: f64| {
+            let v = buf.get(r * w as usize + c).copied().unwrap_or(f64::NAN);
+            if is_nd(v) { fb } else { v }
+        };
         for r in 0..h as usize {
             for c in 0..w as usize {
                 let i = (r * w as usize + c) * 4;
                 let e = buf[r * w as usize + c];
-                if e.is_nan() || dem.nodata.map(|nd| (e - nd).abs() < 1e-6).unwrap_or(false) {
+                if is_nd(e) {
                     rgba[i] = 250; rgba[i + 1] = 250; rgba[i + 2] = 248;
                     continue;
                 }
-                let dzdx = (zs(r, (c + 1).min(w as usize - 1)) - zs(r, c.saturating_sub(1))) / (2.0 * cw);
-                let dzdy = (zs((r + 1).min(h as usize - 1), c) - zs(r.saturating_sub(1), c)) / (2.0 * ch);
+                let dzdx = (zs(r, (c + 1).min(w as usize - 1), e) - zs(r, c.saturating_sub(1), e)) / (2.0 * cw);
+                let dzdy = (zs((r + 1).min(h as usize - 1), c, e) - zs(r.saturating_sub(1), c, e)) / (2.0 * ch);
                 let slope = std::f64::consts::FRAC_PI_2 - dzdx.hypot(dzdy).atan();
                 let aspect = dzdx.atan2(-dzdy);
                 let mut hs0 = 0.7071 * slope.sin() + 0.7071 * slope.cos() * (5.4978 - aspect).cos();

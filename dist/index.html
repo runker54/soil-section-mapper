@@ -129,6 +129,7 @@
         <span class="fm-title" id="figTitle"></span>
         <span class="fill"></span>
         <button class="btn sm soft" id="btnFigAddPt" title="点亮后单击地形线即可插入新点（也可随时按住 Alt+单击地形线加点）"><svg class="ic sm"><use href="#i-plus"/></svg>图上加点</button>
+        <button class="btn sm soft" id="btnFigSculpt" title="微调地形：开启后按住海拔曲线上下拖动，以平滑钟形曲线柔和抬高或压低局部地形（滚轮可调影响宽度 · Esc 退出）"><svg class="ic sm"><use href="#i-sliders"/></svg>微调地形</button>
         <span class="vsep"></span>
         <span class="zoomer" title="预览缩放（放大后便于在图上精细调整）：Ctrl+滚轮或触控板双指捏合缩放；放大后用滚动条查看，按住空格或鼠标中键拖动可平移">
           <button class="btn icon ghost sm" id="figZoomOut" title="缩小"><svg class="ic sm"><use href="#i-zout"/></svg></button>
@@ -173,12 +174,45 @@
                   <span class="mini">步长</span>
                   <input id="cellStep" type="number" step="0.1" min="0.05" max="10" value="0.5" style="width:48px" title="微调步长 km" />
                 </span>
-                <span id="cellBarBand" style="display:none;align-items:center;gap:6px">
+                <span id="cellBarBand" style="display:none;align-items:center;gap:5px">
                   <span class="vsep"></span>
-                  <span class="mini">段文字</span>
-                  <input id="bandText" style="width:150px" placeholder="如：低山台地" />
+                  <span class="mini" id="bandTextLbl">名称</span>
+                  <input id="bandText" list="bandSuggest" style="width:128px" placeholder="自由输入或速选" />
+                  <datalist id="bandSuggest"></datalist>
+                  <span id="bandColorWrap" style="display:none;align-items:center;gap:4px">
+                    <input id="bandColor" type="color" value="#cbd5e1" style="width:26px;height:22px;padding:0;border:1px solid var(--border2);border-radius:4px;cursor:pointer" title="自定义该色带段颜色（实时同步地形表层色带）" />
+                  </span>
+                  <span class="vsep"></span>
+                  <span class="mini">起</span>
+                  <input id="bandStartKm" type="number" step="0.1" min="0" style="width:54px" title="该段起始里程 km" />
+                  <span class="mini">– 止</span>
+                  <input id="bandEndKm" type="number" step="0.1" min="0" style="width:54px" title="该段终止里程 km" />
+                  <label class="mini opt" title="开启后，拖动或修改本段边界时，其他行同位置的分隔线一并跟随对齐" style="margin:0 2px"><input type="checkbox" id="bandLinkSync" />联动对齐</label>
+                  <span class="vsep"></span>
                   <button class="btn sm" id="bandSplit" title="在段中点拆分为两段"><svg class="ic sm"><use href="#i-split"/></svg>拆分</button>
                   <button class="btn sm" id="bandMerge" title="与右侧相邻段合并"><svg class="ic sm"><use href="#i-merge"/></svg>合并右段</button>
+                  <button class="btn sm ghost danger" id="bandDelete" title="删除当前段并由邻段补齐"><svg class="ic sm"><use href="#i-trash"/></svg>删段</button>
+                  <button class="btn sm ghost" id="bandResetRow" title="放弃本行手工修改，恢复为当前点位采集结果"><svg class="ic sm"><use href="#i-reset"/></svg>恢复采集</button>
+                </span>
+                <span id="cellBarPt" style="display:none;align-items:center;gap:6px">
+                  <span class="vsep"></span>
+                  <span class="mini">地名</span>
+                  <input id="ptBarName" style="width:108px" placeholder="自由改名" />
+                  <span class="mini">高程</span>
+                  <input id="ptBarElev" type="number" step="1" style="width:60px" title="高程 m" />
+                  <span class="mini">里程</span>
+                  <input id="ptBarCh" type="number" step="0.1" min="0" style="width:58px" title="里程 km" />
+                  <button class="btn sm ghost" id="ptBarHide" title="在图上隐藏此点标记与标注（不删数据）">隐藏此点</button>
+                  <button class="btn sm ghost danger" id="ptBarDel" title="删除此断面点"><svg class="ic sm"><use href="#i-trash"/></svg>删点</button>
+                </span>
+                <span id="cellBarSculpt" style="display:none;align-items:center;gap:6px">
+                  <span class="vsep"></span>
+                  <span class="mini">影响宽度</span>
+                  <input id="sculptRadPct" type="range" min="2" max="30" step="1" value="8" style="width:84px" title="局部推拉影响半径占总长百分比（也可滚轮微调）" />
+                  <span id="sculptRadTxt" class="mini" style="color:var(--accent-dk);font-weight:600">8%</span>
+                  <span class="vsep"></span>
+                  <button class="btn sm" id="sculptUndo" title="撤销上一笔地形微调 (Ctrl+Z)">撤销一笔</button>
+                  <button class="btn sm ghost danger" id="sculptReset" title="清除全部地形曲线微调，恢复原始 DEM 海拔曲线"><svg class="ic sm"><use href="#i-reset"/></svg>恢复原始 DEM</button>
                 </span>
                 <button class="btn icon sm ghost" id="cellBarClose" title="取消选中"><svg class="ic sm"><use href="#i-x"/></svg></button>
               </div>

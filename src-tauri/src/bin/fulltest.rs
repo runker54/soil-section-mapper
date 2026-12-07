@@ -285,15 +285,12 @@ fn main() {
             for (i, f) in soil.feats.iter().enumerate() {
                 if f.geom.is_null() { continue; }
                 let e = &f.env;
-                if gx < e.min_x || gx > e.max_x || gy < e.min_y || gy > e.max_y {
-                    if exact { continue; }
-                    if gx > e.min_x - 500.0 && gx < e.max_x + 500.0 && gy > e.min_y - 500.0 && gy < e.max_y + 500.0 {
-                        let d = (g.f.ogr_g_distance)(f.geom, pt);
-                        if best.map(|(bd, _)| d < bd).unwrap_or(d <= 500.0) { best = Some((d, i)); }
-                    }
-                    continue;
+                let in_box = gx >= e.min_x && gx <= e.max_x && gy >= e.min_y && gy <= e.max_y;
+                if in_box && (g.f.ogr_g_contains)(f.geom, pt) != 0 { hit = Some(i); break; }
+                if !exact && gx > e.min_x - 500.0 && gx < e.max_x + 500.0 && gy > e.min_y - 500.0 && gy < e.max_y + 500.0 {
+                    let d = (g.f.ogr_g_distance)(f.geom, pt);
+                    if d <= 500.0 && best.map(|(bd, _)| d < bd).unwrap_or(true) { best = Some((d, i)); }
                 }
-                if (g.f.ogr_g_contains)(f.geom, pt) != 0 { hit = Some(i); break; }
             }
             (g.f.ogr_g_destroy)(pt);
             let i = hit.or_else(|| best.filter(|(d, _)| *d <= 500.0).map(|(_, i)| i))?;
@@ -380,10 +377,10 @@ fn main() {
              (x0 + (x1 - x0) * 0.7, (y0 + y1) / 2.0)]
     };
     st.custom_line = Some((vec![custom_line_pts.clone()], 4544));
-    st.custom_points = Some(vec![
+    st.custom_points = Some((vec![
         (custom_line_pts[0].0, custom_line_pts[0].1, "西端".to_string()),
         (custom_line_pts[2].0, custom_line_pts[2].1, "东端".to_string()),
-    ]);
+    ], 4544));
     let req3 = json!({
         "use_custom": true,
         "sample_interval_m": 50.0, "smoothing": 5, "orientation": "high_left", "ve": null,
@@ -406,7 +403,7 @@ fn main() {
         let mut pa: Vec<(f64, f64)> = vec![(105.10, 25.10), (105.20, 25.10)];
         let ep = soil_section_studio::commands::geo_to_metric(g, &mut pa, 4326).unwrap();
         st.custom_line = Some((vec![pa.clone()], ep));
-        st.custom_points = Some(vec![(pa[0].0, pa[0].1, "A1".into()), (pa[1].0, pa[1].1, "A2".into())]);
+        st.custom_points = Some((vec![(pa[0].0, pa[0].1, "A1".into()), (pa[1].0, pa[1].1, "A2".into())], ep));
         let ra = compute_impl(&mut st, json!({ "use_custom": true, "sample_interval_m": 50.0, "smoothing": 3,
             "orientation": "high_left", "ve": null, "zones": [], "points_override": [] })).unwrap();
         let na = ra["points"].as_array().unwrap();
@@ -415,18 +412,20 @@ fn main() {
         let mut pb: Vec<(f64, f64)> = vec![(105.30, 25.20), (105.40, 25.22), (105.50, 25.20)];
         let _ = soil_section_studio::commands::geo_to_metric(g, &mut pb, 4326).unwrap();
         st.custom_line = Some((vec![pb.clone()], ep));
-        st.custom_points = Some(vec![(pb[0].0, pb[0].1, "B1".into()), (pb[1].0, pb[1].1, "B2".into()), (pb[2].0, pb[2].1, "B3".into())]);
+        st.custom_points = Some((vec![(pb[0].0, pb[0].1, "B1".into()), (pb[1].0, pb[1].1, "B2".into()), (pb[2].0, pb[2].1, "B3".into())], ep));
         let rb = compute_impl(&mut st, json!({ "use_custom": true, "sample_interval_m": 50.0, "smoothing": 3,
             "orientation": "high_left", "ve": null, "zones": [], "points_override": [] })).unwrap();
         let nb = rb["points"].as_array().unwrap();
         ck!("剖面B(3点)", nb.len() == 3 && nb[0]["name"] == "B1", &format!("{}点 首点{} 总长{:.1}km", nb.len(), nb[0]["name"], rb["total_km"].as_f64().unwrap_or(0.0)));
 
-        st.custom_points = None;   // B 剖面清空点（仅线）→ 后端应明确报错（前端已前置校验）
+        st.custom_points = None;   // B 剖面清空点（仅线）→ v0.0.17 纯线自由编辑模式：0 点 + 1 段全程默认可编辑分段
         let rc = compute_impl(&mut st, json!({ "use_custom": true, "sample_interval_m": 50.0, "smoothing": 3,
             "orientation": "high_left", "ve": null, "zones": [], "points_override": [] }));
-        ck!("剖面B清空点(报错语义)", rc.is_err() && rc.unwrap_err().contains("布点"), "无点剖面明确报错");
+        let free_b_ok = rc.as_ref().map(|v| v["points"].as_array().map(|a| a.is_empty()).unwrap_or(false)
+            && v["segments"].as_array().map(|a| a.len() == 1).unwrap_or(false)).unwrap_or(false);
+        ck!("剖面B清空点(纯线自由模式)", free_b_ok, "无点剖面返回 0 点 + 1 段全程可编辑分段");
         // 恢复 B 的点（供后续旧用例）
-        st.custom_points = Some(vec![(pb[0].0, pb[0].1, "B1".into()), (pb[1].0, pb[1].1, "B2".into()), (pb[2].0, pb[2].1, "B3".into())]);
+        st.custom_points = Some((vec![(pb[0].0, pb[0].1, "B1".into()), (pb[1].0, pb[1].1, "B2".into()), (pb[2].0, pb[2].1, "B3".into())], ep));
     }
 
     let res3 = compute_impl(&mut st, req3).unwrap();
@@ -452,7 +451,7 @@ fn main() {
         let mut pl = vec![(105.10, 25.10), (105.30, 25.10)];
         let _ = soil_section_studio::commands::geo_to_metric(g, &mut pl, 4326).unwrap();
         st.custom_line = Some((vec![lln], ep));
-        st.custom_points = Some(vec![(pl[0].0, pl[0].1, "西端".into()), (pl[1].0, pl[1].1, "东端".into())]);
+        st.custom_points = Some((vec![(pl[0].0, pl[0].1, "西端".into()), (pl[1].0, pl[1].1, "东端".into())], ep));
         let res4 = compute_impl(&mut st, json!({ "use_custom": true, "sample_interval_m": 50.0, "smoothing": 5,
             "orientation": "high_left", "ve": null, "zones": [], "points_override": [] })).unwrap();
         let km = res4["total_km"].as_f64().unwrap_or(0.0);
@@ -487,7 +486,7 @@ fn main() {
             pts3.push((x, y, format!("点{}", i + 1)));
         }
         st.custom_line = Some((parts, ls.epsg.unwrap()));
-        st.custom_points = Some(pts3);
+        st.custom_points = Some((pts3, ls.epsg.unwrap()));
         let rf = compute_impl(&mut st, json!({ "use_custom": true, "sample_interval_m": 50.0, "smoothing": 3,
             "orientation": "high_left", "ve": null, "zones": [], "points_override": [] })).unwrap();
         let sta = rf["stations"].as_array().unwrap();
@@ -634,6 +633,86 @@ fn main() {
         ck!("导入模式切定向不镜像+未手改旧码不锁死", xy_same && code_refreshed,
             &format!("旧点甲xy一致={} 刷新ts码={}", xy_same, p_a1["code"]));
         let _ = std::fs::remove_file(&tmp_gj);
+    }
+
+    // 8.11 v0.0.17 回归：epsg_from_wkt WKT1/WKT2 解析 + dem_sample NaN 安全 + 异坐标系 custom_points 自动转换 + export_shp 闭环
+    {
+        use soil_section_studio::gdal_ffi::epsg_from_wkt;
+        let wkt1 = r#"GEOGCS["CGCS2000",DATUM["China_2000",SPHEROID["CGCS2000",6378137,298.257222101]],AUTHORITY["EPSG","4490"]]"#;
+        let wkt2 = r#"PROJCRS["CGCS2000 / 3-degree Gauss-Kruger CM 105E",ID["EPSG",4544]]"#;
+        ck!("epsg_from_wkt(WKT1/WKT2)", epsg_from_wkt(wkt1) == Some(4490) && epsg_from_wkt(wkt2) == Some(4544),
+            &format!("WKT1={:?} WKT2={:?}", epsg_from_wkt(wkt1), epsg_from_wkt(wkt2)));
+
+        let nan_ok = st.dem.as_ref().map(|d| soil_section_studio::pipeline::dem_sample(d, f64::NAN, f64::NAN).is_none()
+            && soil_section_studio::pipeline::dem_sample(d, -1e9, -1e9).is_none()).unwrap_or(false);
+        ck!("dem_sample(NaN/越界返回None)", nan_ok, "NaN 不再静默强转为 (0,0) 像元");
+
+        // 异坐标系自绘点（4326）配投影自绘线（st.custom_line 保持原投影 EPSG）
+        let g = soil_section_studio::gdal_ffi::get().unwrap();
+        let line_epsg = st.custom_line.as_ref().map(|c| c.1).unwrap_or(4544);
+        let line_pts_0 = st.custom_line.as_ref().unwrap().0[0].clone();
+        let mut raw_3 = vec![line_pts_0[0], line_pts_0[line_pts_0.len() / 2], *line_pts_0.last().unwrap()];
+        soil_section_studio::pipeline::transform_xy(g, Some(line_epsg), Some(4326), &mut raw_3).unwrap();
+        let pts_4326: Vec<(f64, f64, String)> = raw_3.iter().enumerate()
+            .map(|(i, &(lon, lat))| (lon, lat, format!("异系点{}", i + 1)))
+            .collect();
+        st.custom_points = Some((pts_4326, 4326));
+        let r_crs = compute_impl(&mut st, json!({
+            "use_custom": true, "sample_interval_m": 100.0, "orientation": "high_left",
+            "ve": null, "zones": [], "points_override": []
+        })).unwrap();
+        let cpts = r_crs["points"].as_array().unwrap();
+        let crs_ok = cpts.len() == 3 && cpts[0]["ch_km"].as_f64().unwrap() < 1.0
+            && (cpts[2]["ch_km"].as_f64().unwrap() - r_crs["total_km"].as_f64().unwrap()).abs() < 1.0;
+        ck!("异坐标系自绘点自动转换至线CRS", crs_ok,
+            &format!("line_epsg={} pts_epsg=4326 首末里程={:.2}/{:.2}km", line_epsg,
+                cpts[0]["ch_km"].as_f64().unwrap(), cpts[2]["ch_km"].as_f64().unwrap()));
+
+        // export_shp 导出线+点并重读校验（同时验证 OGR_Fld_Destroy 不崩溃/不泄漏）
+        let tmp_dir = std::env::temp_dir().join("ssm_v017_shp_test");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let shp_path = tmp_dir.join("test_pts.shp");
+        let shp_str = shp_path.to_string_lossy().to_string();
+        let exp_res = tauri::async_runtime::block_on(soil_section_studio::commands::export_shp(
+            shp_str.clone(), "测试断面".to_string(),
+            vec![(105.45, 25.05), (105.46, 25.15)],
+            vec![(105.45, 25.05, "导出甲".to_string()), (105.46, 25.15, "导出乙".to_string())],
+        ));
+        let pts_shp = exp_res.as_ref().ok()
+            .and_then(|v| v["files"].as_array())
+            .and_then(|arr| arr.iter().filter_map(|x| x.as_str()).find(|s| s.contains("断面点")))
+            .map(|s| s.to_string());
+        let reload_n = if let Some(ref ps) = pts_shp {
+            tauri::async_runtime::block_on(soil_section_studio::commands::vector_layers(ps.clone()))
+                .ok().and_then(|v| v[0]["count"].as_i64()).unwrap_or(0)
+        } else { 0 };
+        ck!("export_shp 导出与重读闭环", exp_res.is_ok() && reload_n == 2,
+            &format!("res={:?} file={:?} reload_count={}", exp_res.is_ok(), pts_shp, reload_n));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+
+        // 仅 DEM + 断面线（无土壤图、0 断面点）纯线海拔图自由编辑模式
+        let saved_soil = st.soil_src.take();
+        let saved_pts = st.custom_points.take();
+        let r_free = compute_impl(&mut st, json!({
+            "use_custom": true, "sample_interval_m": 100.0, "orientation": "high_left",
+            "ve": null, "zones": [], "points_override": []
+        }));
+        st.soil_src = saved_soil;
+        st.custom_points = saved_pts;
+        let (free_ok, free_msg) = match r_free {
+            Ok(v) => {
+                let n_pt = v["points"].as_array().map(|a| a.len()).unwrap_or(99);
+                let segs = v["segments"].as_array().cloned().unwrap_or_default();
+                let n_st = v["stations"].as_array().map(|a| a.len()).unwrap_or(0);
+                let ok = n_pt == 0 && segs.len() == 1 && n_st > 20
+                    && segs[0]["x0_km"].as_f64().unwrap_or(-1.0).abs() < 1e-6
+                    && (segs[0]["x1_km"].as_f64().unwrap_or(0.0) - v["total_km"].as_f64().unwrap_or(-1.0)).abs() < 1e-3;
+                (ok, format!("pts={} segs={} stations={} total={:.2}km", n_pt, segs.len(), n_st, v["total_km"].as_f64().unwrap_or(0.0)))
+            }
+            Err(e) => (false, e),
+        };
+        ck!("仅DEM+断面线(无土壤图/0布点)自由模式出图", free_ok, &free_msg);
     }
 
     std::fs::write(fx_dir + r"\metas.json", serde_json::to_vec(&meta).unwrap()).unwrap();

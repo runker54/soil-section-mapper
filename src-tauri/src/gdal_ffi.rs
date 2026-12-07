@@ -5,7 +5,7 @@
 use libloading::{Library, Symbol};
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::Mutex;
 
 pub type HDataset = *mut c_void;
 pub type HLayer = *mut c_void;
@@ -70,7 +70,7 @@ fns! {
     gdal_get_layer = GDALDatasetGetLayer : fn (HDataset, i32) -> HLayer;
     gdal_get_layer_by_name = GDALDatasetGetLayerByName : fn (HDataset, *const u8) -> HLayer;
 
-    ogr_l_get_feature_count = OGR_L_GetFeatureCount : fn (HLayer, i32) -> i32;
+    ogr_l_get_feature_count = OGR_L_GetFeatureCount : fn (HLayer, i32) -> i64;
     ogr_l_get_name = OGR_L_GetName : fn (HLayer) -> *const u8;
     ogr_l_reset_reading = OGR_L_ResetReading : fn (HLayer) -> ();
     ogr_l_get_next_feature = OGR_L_GetNextFeature : fn (HLayer) -> HFeature;
@@ -90,6 +90,7 @@ fns! {
     ogr_ds_destroy = OGR_DS_Destroy : fn (*mut c_void) -> ();
     ogr_fld_create = OGR_Fld_Create : fn (*const u8, u32) -> *mut c_void;
     ogr_fld_set_width = OGR_Fld_SetWidth : fn (*mut c_void, i32) -> ();
+    ogr_fld_destroy = OGR_Fld_Destroy : fn (*mut c_void) -> ();
     ogr_fd_add_field_defn = OGR_FD_AddFieldDefn : fn (*mut c_void, *mut c_void) -> ();
     ogr_f_create = OGR_F_Create : fn (*mut c_void) -> HFeature;
     ogr_f_set_field_string = OGR_F_SetFieldString : fn (HFeature, i32, *const u8) -> ();
@@ -149,17 +150,24 @@ pub struct Gdal {
 unsafe impl Send for Gdal {}
 unsafe impl Sync for Gdal {}
 
-static GDAL: OnceLock<Result<&'static Gdal, String>> = OnceLock::new();
+static GDAL: Mutex<Option<&'static Gdal>> = Mutex::new(None);
 
 /// 初始化：dir = 含 gdal*.dll 的目录（如 rasterio.libs）；自动预载同目录依赖并定位 GDAL_DATA/PROJ。
+/// 仅在初始化成功后缓存，避免首次误选目录导致进程永久锁死。
 pub fn init(dir: &str) -> Result<&'static Gdal, String> {
-    GDAL.get_or_init(|| init_inner(dir)).clone()
+    let mut guard = GDAL.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(g) = *guard {
+        return Ok(g);
+    }
+    let g = init_inner(dir)?;
+    *guard = Some(g);
+    Ok(g)
 }
 
 pub fn get() -> Result<&'static Gdal, String> {
-    GDAL.get()
-        .ok_or_else(|| "GDAL 未初始化，请先在设置中指定 GDAL DLL 目录".to_string())?
-        .clone()
+    GDAL.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .ok_or_else(|| "GDAL 未初始化，请先在设置中指定 GDAL DLL 目录".to_string())
 }
 
 fn init_inner(dir: &str) -> Result<&'static Gdal, String> {
@@ -212,20 +220,26 @@ fn init_inner(dir: &str) -> Result<&'static Gdal, String> {
     }
     let gdal_path = &gdal_candidates[0];
     #[cfg(windows)]
-    let gdal_lib: &'static Library = Box::leak(Box::new(
-        unsafe {
-            use libloading::os::windows::{Library as WLibrary, LOAD_WITH_ALTERED_SEARCH_PATH};
-            let lib = WLibrary::load_with_flags(gdal_path, LOAD_WITH_ALTERED_SEARCH_PATH)
-                .map_err(|e| format!("加载 {:?} 失败: {}", gdal_path, e))?;
-            Library::from(lib)
-        },
-    ));
+    let raw_lib = unsafe {
+        use libloading::os::windows::{Library as WLibrary, LOAD_WITH_ALTERED_SEARCH_PATH};
+        let lib = WLibrary::load_with_flags(gdal_path, LOAD_WITH_ALTERED_SEARCH_PATH)
+            .map_err(|e| format!("加载 {:?} 失败: {}", gdal_path, e))?;
+        Library::from(lib)
+    };
     #[cfg(not(windows))]
-    let gdal_lib: &'static Library = Box::leak(Box::new(
-        unsafe { Library::new(gdal_path) }.map_err(|e| format!("加载 {:?} 失败: {}", gdal_path, e))?,
-    ));
+    let raw_lib = unsafe { Library::new(gdal_path) }
+        .map_err(|e| format!("加载 {:?} 失败: {}", gdal_path, e))?;
+    let lib_ptr = Box::into_raw(Box::new(raw_lib));
+    let fns_val = match load_all(unsafe { &*lib_ptr }) {
+        Ok(f) => f,
+        Err(e) => {
+            unsafe { drop(Box::from_raw(lib_ptr)); }
+            return Err(e);
+        }
+    };
+    let gdal_lib: &'static Library = unsafe { &*lib_ptr };
     let loaded: Vec<&'static Library> = vec![gdal_lib];
-    let fns: &'static Fns = Box::leak(Box::new(load_all(gdal_lib)?));
+    let fns: &'static Fns = Box::leak(Box::new(fns_val));
 
     unsafe {
         if let Some(d) = &gdal_data {
@@ -278,7 +292,7 @@ unsafe fn set_env_c(name: &str, value: &str) {
     let wv: Vec<u16> = std::ffi::OsStr::new(value).encode_wide().chain(std::iter::once(0)).collect();
     SetEnvironmentVariableW(wn.as_ptr(), wv.as_ptr());
     if let Ok(ucrt) = Library::new("ucrtbase.dll") {
-        if let Ok(f) = ucrt.get::<unsafe extern "C" fn(*const u16, *const u16) -> i32>(b"_wputenv_s ") {
+        if let Ok(f) = ucrt.get::<unsafe extern "C" fn(*const u16, *const u16) -> i32>(b"_wputenv_s\0") {
             (f)(wn.as_ptr(), wv.as_ptr());
         }
     }
@@ -303,14 +317,16 @@ pub fn cstr_to_string(p: *const u8) -> String {
     }
 }
 
-/// 从 WKT 提取 EPSG 代码（取最后一个 EPSG AUTHORITY）
+/// 从 WKT 提取 EPSG 代码（兼容 WKT1 AUTHORITY["EPSG","4545"] 与 WKT2 ID["EPSG",4545]，取最末出现）
 pub fn epsg_from_wkt(wkt: &str) -> Option<i32> {
     let mut code: Option<i32> = None;
     let mut rest = wkt;
     while let Some(pos) = rest.find("EPSG\"") {
         let after = &rest[pos + 5..];
-        if let Some(q) = after.find('"') {
-            if let Ok(v) = after[..q].parse::<i32>() {
+        let trimmed = after.trim_start_matches(|c: char| c == ',' || c == ' ' || c == '"');
+        let digits: String = trimmed.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() {
+            if let Ok(v) = digits.parse::<i32>() {
                 code = Some(v);
             }
         }

@@ -180,6 +180,10 @@ pub fn open_dem(path: &str) -> Result<DemSrc, String> {
             return Err("DEM 无波段".into());
         }
         let band = (g.f.gdal_get_raster_band)(ds, 1);
+        if band.is_null() {
+            (g.f.gdal_close)(ds);
+            return Err("读取 DEM 第 1 波段失败".into());
+        }
         let mut gt = [0f64; 6];
         (g.f.gdal_get_geo_transform)(ds, gt.as_mut_ptr());
         let mut has = 0i32;
@@ -188,16 +192,18 @@ pub fn open_dem(path: &str) -> Result<DemSrc, String> {
         let wkt = cstr_to_string((g.f.gdal_get_projection_ref)(ds));
         let mut epsg = if wkt.is_empty() { None } else { epsg_from_wkt(&wkt) };
         if epsg.is_none() && !wkt.is_empty() {
-            // WKT 识别兜底：SetFromUserInput + AutoIdentifyEPSG
+            // WKT 识别兜底：先整表再 PROJCS 分量（兼容复合坐标系：投影 + 高程基准）
             let srs = (g.f.osr_new_srs)(std::ptr::null());
             if !srs.is_null() {
                 let mut wp = wkt.as_bytes().to_vec();
                 wp.push(0);
                 if (g.f.osr_set_from_user_input)(srs, wp.as_ptr()) == 0 {
                     (g.f.osr_auto_identify_epsg)(srs);
-                    let code = (g.f.osr_authority_code)(srs, std::ptr::null());
-                    if !code.is_null() {
-                        if let Ok(v) = cstr_to_string(code).parse::<i32>() { epsg = Some(v); }
+                    for key in [std::ptr::null(), b"PROJCS\0".as_ptr(), b"GEOGCS\0".as_ptr()] {
+                        let code = (g.f.osr_authority_code)(srs, key);
+                        if !code.is_null() {
+                            if let Ok(v) = cstr_to_string(code).parse::<i32>() { epsg = Some(v); break; }
+                        }
                     }
                 }
                 (g.f.osr_destroy_srs)(srs);
@@ -262,7 +268,8 @@ pub fn densify_full(parts: &[Vec<(f64, f64)>], step: f64) -> Vec<(f64, f64, f64)
         for w in vs.windows(2) {
             let (x1, y1) = w[0];
             let (x2, y2) = w[1];
-            let seglen = ((x2 - x1).hypot(y2 - y1)).max(1e-9);
+            let seglen = (x2 - x1).hypot(y2 - y1);
+            if seglen < 1e-9 { continue; }   // 跳过重复顶点零长段，防止末端方向向量退化
             let n = ((seglen / step).round() as i64).max(1);
             for k in 0..n {
                 let t = k as f64 / n as f64;
@@ -472,22 +479,33 @@ pub fn to_wgs84(g: &Gdal, epsg: Option<i32>, wkt: &str, pts: &mut [(f64, f64)]) 
 
 pub fn dem_sample(dem: &DemSrc, x: f64, y: f64) -> Option<f64> {
     let g = get().ok()?;
+    if !x.is_finite() || !y.is_finite() { return None; }
+    let det = dem.gt[1] * dem.gt[5] - dem.gt[2] * dem.gt[4];
+    if !det.is_finite() || det.abs() < 1e-18 { return None; }
+    let dx = x - dem.gt[0];
+    let dy = y - dem.gt[3];
+    let fcol = (dem.gt[5] * dx - dem.gt[2] * dy) / det;
+    let frow = (-dem.gt[4] * dx + dem.gt[1] * dy) / det;
+    if !fcol.is_finite() || !frow.is_finite() { return None; }
+    let col = fcol.floor() as i32;
+    let row = frow.floor() as i32;
+    if col < 0 || col >= dem.xsize || row < 0 || row >= dem.ysize {
+        return None;
+    }
     unsafe {
-        let col = ((x - dem.gt[0]) / dem.gt[1]) as i32;
-        let row = ((y - dem.gt[3]) / dem.gt[5]) as i32;
-        if col < 0 || col >= dem.xsize || row < 0 || row >= dem.ysize {
-            return None;
-        }
         let mut val: f64 = 0.0;
         let rc = (g.f.gdal_raster_io)(dem.band, 0, col, row, 1, 1,
                                     &mut val as *mut f64 as *mut std::ffi::c_void,
                                     1, 1, GDT_FLOAT64, 0, 0);
-        if rc != 0 {
+        if rc != 0 || !val.is_finite() {
             return None;
         }
         if let Some(nd) = dem.nodata {
-            if (val - nd).abs() < 1e-9 {
-                return None;
+            if nd.is_finite() {
+                let tol = (nd.abs() * 1e-6).max(1e-9);
+                if (val - nd).abs() <= tol {
+                    return None;
+                }
             }
         }
         Some(val)
@@ -508,33 +526,41 @@ pub fn soil_hit_idx(g: &Gdal, soil: &VectorSrc, pt: HGeom, gx: f64, gy: f64) -> 
     }
 }
 
-/// 点位土种查询：空间索引候选 + 包络 + OGR Contains；未命中时 500m 内就近兜底
+/// 点位土种查询：空间索引候选 + 包络 + OGR Contains；未命中时 500m 内就近兜底（地理坐标系按度换算防全表扫描）
 pub fn soil_at(soil: &VectorSrc, gx: f64, gy: f64) -> Option<(String, String, String, String, String)> {
     let g = get().ok()?;
+    if !gx.is_finite() || !gy.is_finite() { return None; }
     const FALLBACK_M: f64 = 500.0;
+    let (rx, ry, max_d) = if soil.geographic {
+        let dy = FALLBACK_M / 111_320.0;
+        let cos_lat = gy.to_radians().cos().abs().max(0.1);
+        let dx = dy / cos_lat;
+        (dx, dy, dx.max(dy))
+    } else {
+        (FALLBACK_M, FALLBACK_M, FALLBACK_M)
+    };
     unsafe {
         let pt = (g.f.ogr_g_create_geometry)(WKB_POINT);
         if pt.is_null() { return None; }
         (g.f.ogr_g_add_point_2d)(pt, gx, gy);
         let mut hit = soil_hit_idx(g, soil, pt, gx, gy);
         if hit.is_none() {
-            // 仅对包络 500m 邻近范围内的图斑算距离
+            // 仅对包络 500m 邻近范围内的图斑算距离（不排除包络内凹多边形/边界命中）
             let mut best: Option<(f64, usize)> = None;
-            for fi in soil.idx.query_rect(gx - FALLBACK_M, gy - FALLBACK_M, gx + FALLBACK_M, gy + FALLBACK_M) {
+            for fi in soil.idx.query_rect(gx - rx, gy - ry, gx + rx, gy + ry) {
                 let f = &soil.feats[fi as usize];
                 if f.geom.is_null() { continue; }
                 let env = &f.env;
-                // 包络含点的图斑只按「包含」判定、不参与就近兜底（与原实现一致）；其余只对包络落在 500m 邻域内的算距离
-                let inside = gx >= env.min_x && gx <= env.max_x && gy >= env.min_y && gy <= env.max_y;
-                if !inside && gx > env.min_x - FALLBACK_M && gx < env.max_x + FALLBACK_M
-                    && gy > env.min_y - FALLBACK_M && gy < env.max_y + FALLBACK_M {
+                if gx > env.min_x - rx && gx < env.max_x + rx
+                    && gy > env.min_y - ry && gy < env.max_y + ry {
                     let d = (g.f.ogr_g_distance)(f.geom, pt);
-                    if best.map(|(bd, _)| d < bd).unwrap_or(d <= FALLBACK_M) {
+                    if d <= max_d && best.map(|(bd, _)| d < bd).unwrap_or(true) {
                         best = Some((d, fi as usize));
+                        if d == 0.0 { break; }
                     }
                 }
             }
-            hit = best.filter(|(d, _)| *d <= FALLBACK_M).map(|(_, fi)| fi);
+            hit = best.map(|(_, fi)| fi);
         }
         (g.f.ogr_g_destroy)(pt);
         hit.map(|fi| {
@@ -665,7 +691,13 @@ impl Ct {
                 }
                 None => false,
             };
-            if !ok_src { (g.f.osr_destroy_srs)(src); return Ok(Ct { h: std::ptr::null_mut() }); }
+            if !ok_src {
+                (g.f.osr_destroy_srs)(src);
+                if epsg.is_some() || !wkt.trim().is_empty() {
+                    return Err("源坐标系定义无法解析".into());
+                }
+                return Ok(Ct { h: std::ptr::null_mut() });
+            }
             (g.f.osr_set_axis_mapping)(src, OAMS_TRADITIONAL_GIS_ORDER);
             let dst = (g.f.osr_new_srs)(std::ptr::null());
             if (g.f.osr_import_from_epsg)(dst, dst_e) != 0 {
@@ -855,6 +887,10 @@ pub fn soil_view_data(bl: &crate::builtin::Builtin, soil: &VectorSrc, bbox: Opti
                 if let Some(b) = &bbox { if !hit(&d.env, b) { continue; } }
                 &d.polys
             } else {
+                if let Some(b) = &bbox {
+                    let pad_b = Envelope { min_x: b.min_x - pad, min_y: b.min_y - pad, max_x: b.max_x + pad, max_y: b.max_y + pad };
+                    if !hit(&d.env, &pad_b) { continue; }
+                }
                 let (p2, e2) = disp_geom(g, soil.feats[d.src as usize].geom, tol_m / disp.m_per_unit, &disp.fwd);
                 if p2.is_empty() { continue; }
                 if let Some(b) = &bbox { if !hit(&e2, b) { continue; } }
@@ -864,7 +900,7 @@ pub fn soil_view_data(bl: &crate::builtin::Builtin, soil: &VectorSrc, bbox: Opti
             let ci = match color_idx.get(&d.a[0]) {
                 Some(c) => *c,
                 None => {
-                    let col = bl.color_of_ov(&dict[d.a[0] as usize], "", "", "");
+                    let col = bl.color_of_level("tl", "", "", "", &dict[d.a[0] as usize]);
                     let c = match dict.iter().position(|s| *s == col) {
                         Some(i) => i as u32,
                         None => { dict.push(col); (dict.len() - 1) as u32 }

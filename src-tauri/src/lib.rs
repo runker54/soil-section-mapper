@@ -5,12 +5,13 @@ pub mod gdal_ffi;
 pub mod pipeline;
 
 pub fn run() {
-    // WebView2 用户数据（缓存等）重定向到 exe 旁 temp/，避免写入 C 盘用户目录
+    // WebView2 用户数据（缓存等）重定向到 exe 旁 temp/，仅在目录可创建时设置（避免只读安装目录启动失败）
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let tmp = dir.join("temp");
-            let _ = std::fs::create_dir_all(&tmp);
-            std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &tmp);
+            if std::fs::create_dir_all(&tmp).is_ok() {
+                std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &tmp);
+            }
         }
     }
     tauri::Builder::default()

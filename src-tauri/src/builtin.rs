@@ -38,20 +38,24 @@ pub fn build(codes: Value, colors: Value) -> Builtin {
     };
     if let Some(arr) = b.codes.as_array() {
         for it in arr {
-            let gs = |k: &str| it.get(k).and_then(|v| v.as_str()).unwrap_or("").trim();
+            let gs = |k: &str| match it.get(k) {
+                Some(Value::String(s)) => s.trim().to_string(),
+                Some(Value::Number(n)) => n.to_string(),
+                _ => String::new(),
+            };
             let (tz, cd) = (gs("tz"), gs("code"));
-            if !tz.is_empty() && !cd.is_empty() { b.code_by_tz.insert(tz.to_string(), cd.to_string()); }
+            if !tz.is_empty() && !cd.is_empty() { b.code_by_tz.insert(tz, cd); }
             let (ts, tsc) = (gs("ts"), gs("ts_code"));
             if !ts.is_empty() && !tsc.is_empty() {
-                b.code_by_ts.entry(ts.to_string()).or_insert_with(|| tsc.to_string());
+                b.code_by_ts.entry(ts).or_insert(tsc);
             }
             let (yl, ylc) = (gs("yl"), gs("yl_code"));
             if !yl.is_empty() && !ylc.is_empty() {
-                b.code_by_yl.entry(yl.to_string()).or_insert_with(|| ylc.to_string());
+                b.code_by_yl.entry(yl).or_insert(ylc);
             }
             let (tl, tlc) = (gs("tl"), gs("tl_code"));
             if !tl.is_empty() && !tlc.is_empty() {
-                b.code_by_tl.entry(tl.to_string()).or_insert_with(|| tlc.to_string());
+                b.code_by_tl.entry(tl).or_insert(tlc);
             }
         }
     }
@@ -151,13 +155,17 @@ fn rgb_hex(r: u8, g: u8, b: u8) -> String {
     format!("#{:02x}{:02x}{:02x}", r, g, b)
 }
 
+static HUE_CACHE: OnceLock<(Vec<Value>, HashMap<String, Vec<String>>)> = OnceLock::new();
+
 /// 土类推荐色调的色标梯度中取第 i/n 档（n 份，i∈[0,n)，0=最淡，n-1=最浓）；
 /// 档数超过色标级数时在相邻级间线性插值（与原配色工具一致）
 pub fn ramp_color(tl: &str, idx: usize, n: usize) -> Option<String> {
     if n == 0 { return None; }
-    let presets: Vec<Value> = serde_json::from_str(HUE_PRESETS_JSON).unwrap_or_default();
-    let ramps: std::collections::HashMap<String, Vec<String>> =
-        serde_json::from_str(HUE_RAMPS_JSON).unwrap_or_default();
+    let (presets, ramps) = HUE_CACHE.get_or_init(|| {
+        let p: Vec<Value> = serde_json::from_str(HUE_PRESETS_JSON).unwrap_or_default();
+        let r: HashMap<String, Vec<String>> = serde_json::from_str(HUE_RAMPS_JSON).unwrap_or_default();
+        (p, r)
+    });
     let p = presets.iter().find(|p| p.get("tl").and_then(|v| v.as_str()) == Some(tl))?;
     let series = p.get("series").and_then(|v| v.as_str()).unwrap_or("");
     let tone = p.get("tone").and_then(|v| v.as_str()).unwrap_or("");
@@ -166,10 +174,11 @@ pub fn ramp_color(tl: &str, idx: usize, n: usize) -> Option<String> {
     let ramp = ramps.get(&key)?;
     if ramp.is_empty() { return None; }
     if n == 1 { return Some(format!("#{}", ramp[ramp.len() / 2])); }
-    let t = idx as f64 / (n - 1) as f64 * (ramp.len() - 1) as f64;
-    let lo = t.floor() as usize;
+    let i_clamped = idx.min(n - 1);
+    let t = i_clamped as f64 / (n - 1) as f64 * (ramp.len() - 1) as f64;
+    let lo = (t.floor() as usize).min(ramp.len() - 1);
     let hi = (lo + 1).min(ramp.len() - 1);
-    let f = t - lo as f64;
+    let f = (t - lo as f64).clamp(0.0, 1.0);
     let (r1, g1, b1) = hex_rgb(&ramp[lo]);
     let (r2, g2, b2) = hex_rgb(&ramp[hi]);
     Some(rgb_hex(

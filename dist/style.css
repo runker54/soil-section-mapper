@@ -274,6 +274,13 @@ details.adv > *:not(summary) { margin: 2px 9px; }
 .rows-list .rrow .gripd { opacity: 0; }
 .rows-list .rrow:hover .gripd, .rows-list .rrow.dragging .gripd { opacity: 1; }
 .rows-list .rrow .lbl { font-size: 12px; padding-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rows-list .r-lbl-wrap { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.rows-list .r-lbl { width: 100%; min-width: 0; height: 22px; padding: 0 4px; font-size: 12px; color: var(--text1); background: transparent; border: 1px solid transparent; border-radius: 4px; }
+.rows-list .r-lbl:hover { border-color: var(--border); background: var(--panel); }
+.rows-list .r-lbl:focus { border-color: var(--accent); background: var(--panel); outline: none; }
+.rows-list .rrow.off .r-lbl { color: var(--text3); }
+.rows-list .r-del { flex: none; width: 18px; height: 18px; padding: 0; opacity: 0.65; }
+.rows-list .r-del:hover { opacity: 1; }
 .rows-list .rrow .sw { margin: 0 auto; }
 .rows-list .r-rh { width: 46px; height: 22px; margin: 0 auto; padding: 0 4px; font-size: 11px; text-align: center; border-color: var(--border); border-radius: 4px; }
 .rows-list .rrow.off .lbl { color: var(--text3); }
@@ -519,9 +526,11 @@ td.num, td.num input { text-align: right; font-variant-numeric: tabular-nums; }
 #figModal .preview { display: flex !important; }
 #figModal .preview svg#figure { max-width: 100%; height: auto; }
 
-/* ---------------- 断面图交互（格宽拖拽 / 选中条） ---------------- */
-.bound-hit { cursor: ew-resize; }
-.bound-hit:hover { stroke: rgba(156, 90, 40, 0.45); }
+/* ---------------- 断面图交互（格宽/色带分段拖拽与选格） ---------------- */
+.bound-hit, .band-hit { cursor: ew-resize; transition: stroke 0.12s; }
+.bound-hit:hover, .band-hit:hover { stroke: rgba(192, 57, 43, 0.42); }
+.cell-hit { cursor: pointer; }
+.cell-hit:hover { fill: rgba(156, 90, 40, 0.08); }
 #cellBar {
   position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
   z-index: 5; display: flex; align-items: center; gap: 6px;
