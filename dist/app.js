@@ -1278,7 +1278,8 @@ function buildSidebar() {
         <label class="chip" title="在距离轴下方叠加沿断面线真实采样的土壤图斑色带，便于对照核查与调界"><input type="checkbox" id="showSoilStrip" ${c.show.soilStrip ? "checked" : ""}/>真实土壤带</label>
       </div>
       ${c.show.soilStrip ? `<div class="row" style="margin:4px 0 2px"><label class="mini opt" title="默认仅在预览区作参考（导出自动隐藏），勾选后一并写入 PNG/SVG"><input type="checkbox" id="showSoilStripExport" ${c.show.soilStripExport ? "checked" : ""}/>导出时保留真实土壤带参考条</label></div>` : ""}
-      <div class="mini" style="margin:8px 0 2px;color:var(--text3)">表格行：拖动手柄排序；行高留空用默认</div>
+      ${colorLevelSelectHtml("rowColorLevel", c.colorLevel)}
+      <div class="mini" style="margin:6px 0 2px;color:var(--text3)">表格行：拖动手柄排序；行高留空用默认</div>
       <div class="rows-list" id="rowsList"><div class="rhead"><span></span><span>显示</span><span>要素</span><span>行高</span><span>合并</span></div>${c.rows.map((r, i) => rowItemHtml(r, i)).join("")}</div>
       <div class="panel-foot"><span class="mini" id="rowsCountStat">${c.rows.length} 项中 ${rowsShown} 项显示</span><button type="button" class="btn sm ghost" id="btnElemsReset" title="恢复默认图面要素与表格行设置">${ic("reset", "sm")}恢复默认</button></div>`, true)
       + group("地带性界线", `
@@ -1311,18 +1312,12 @@ function buildSidebar() {
         rng("layTopPad", "顶部留白", 1.05, 3.0, 0.05, L.topPad || 1.22) +
         rng("layStripH", "色带高度", 24, 100, 2, L.stripH || 40, "px") +
         rng("layRowH", "默认行高", 34, 160, 2, L.rowH || 52, "px") +
-        `<div class="row" title="区县重编：按当前土壤图实际出现的土种重新编号（保持全省分类排序），同土类内面积大→淡、面积小→浓">
+        `<div class="row" title="区县重编：土种按面积重新编号与梯度配色；土属/亚类/土类保留全省顺序编号，仅按区县图斑面积梯度配色">
           <label>编码方案</label>
           <label class="mini opt"><input type="radio" name="codeScheme" value="province" ${(c.codeScheme || "province") === "province" ? "checked" : ""}/>全省统一</label>
           <label class="mini opt"><input type="radio" name="codeScheme" value="county" ${c.codeScheme === "county" ? "checked" : ""}/>区县重编</label>
         </div>` +
-        `<div class="row" title="色带与地形表层着色按哪一级分类汇总：土种用顺序编号，土属/亚类/土类用 GB/T 17296-2009 标准代码与对应层级标准色带">
-          <label>色带层级</label>
-          <select id="layColorLevel" class="fill">
-            ${[["tz", "土种（默认）"], ["ts", "土属（GB/T 代码）"], ["yl", "亚类（GB/T 代码）"], ["tl", "土类（GB/T 代码）"]]
-              .map(([v, n]) => `<option value="${v}" ${(c.colorLevel || "tz") === v ? "selected" : ""}>${n}</option>`).join("")}
-          </select>
-        </div>` +
+        colorLevelSelectHtml("layColorLevel", c.colorLevel) +
         rng("layFont", "整体字号", 0.5, 2.5, 0.05, L.fontScale || 1, "×") +
         `<div class="row" title="字号应用范围：全部文字，或仅表格/图面标注/轴刻度某一部位（与字体范围相互独立）">
           <label>字号范围</label>
@@ -1965,6 +1960,8 @@ function wireSidebar() {
   });
   const clSel = $("layColorLevel");
   if (clSel) clSel.onchange = () => applyColorLevel(clSel.value);
+  const rclSel = $("rowColorLevel");
+  if (rclSel) rclSel.onchange = () => applyColorLevel(rclSel.value);
   const layReset = $("btnLayReset");
   if (layReset) layReset.onclick = () => {
     c.layout = defaultLayoutCfg();
@@ -1980,8 +1977,10 @@ function wireSidebar() {
     log("断面参数已恢复默认");
   };
   const elemsReset = $("btnElemsReset");
-  if (elemsReset) elemsReset.onclick = () => {
+  if (elemsReset) elemsReset.onclick = async () => {
+    const lvChanged = (c.colorLevel || "tz") !== "tz";
     c.show = defaultShowCfg();
+    c.colorLevel = "tz";
     c.rows = [
       { key: "code", label: "土种编号", on: true, band: true },
       { key: "tz", label: "三普土种", on: true, band: true },
@@ -1994,6 +1993,12 @@ function wireSidebar() {
       { key: "admin", label: "行政区", on: false, band: true },
     ];
     c.rowBands = null;
+    if (lvChanged) {
+      (S.table || []).forEach(r => { if (r) r.code = ""; });
+      if (S.result) await compute(true);
+      renderPointsTable();
+      renderCodesTable();
+    }
     buildSidebar();
     if (S.result) renderFigure(S.result);
     log("制图要素已恢复默认");
@@ -2033,12 +2038,16 @@ function applyRowEdit(i, k, v) {
     const sgR = S.result.segments.find(q => String(q.no) === noS);
     if (pR && kk in pR) pR[kk] = v;
     if (sgR && kk in sgR) sgR[kk] = v;
-    if (k === "tz" && sgR) {
+    if ((k === "tz" || k === "ts" || k === "yl" || k === "tl") && sgR) {
+      const lv = S.cfg.colorLevel || "tz";
       const tbl2 = S.cfg.codeScheme === "county" && S.builtinCounty ? S.builtinCounty : S.builtin;
-      const rec = (tbl2.codes || []).find(r2 => r2.tz === v);
-      if (rec) sgR.code = rec.code;
-      const col = (tbl2.colorByName || {})[v] || (rec && (tbl2.colorByName || {})[rec.tl]);
-      if (col) sgR.color = col;
+      const rec = (tbl2.codes || []).find(r2 => r2[k] === v);
+      if (rec) {
+        const cd = levelRecCode(rec, lv);
+        if (cd) { sgR.code = cd; if (pR) pR.code = cd; if (row) row.code = cd; }
+      }
+      const col = levelColorOf(tbl2, lv, sgR.tz, sgR.ts, sgR.yl, sgR.tl);
+      if (col) { sgR.color = col; if (pR) pR.color = col; }
     }
   }
   // band 行字段被编辑：值序列已变，按新值重新自动分段（数据驱动）
@@ -2088,7 +2097,8 @@ const PT_COLS = [
 function renderPointsTable() {
   const tbl = $("pointsTable");
   if (!tbl) return;
-  let html = "<thead><tr><th></th><th title=\"在地图上定位此点（进入地图核对）\">地图</th>" + PT_COLS.map(c2 => `<th style="min-width:${c2.w}px">${c2.t}</th>`).join("") + "<th title=\"地名/点位/高程 标注开关\">标注</th><th>来源</th><th></th></tr></thead><tbody>";
+  const lvMeta = COLOR_LV_META[S.cfg.colorLevel || "tz"] || COLOR_LV_META.tz;
+  let html = "<thead><tr><th></th><th title=\"在地图上定位此点（进入地图核对）\">地图</th>" + PT_COLS.map(c2 => `<th style="min-width:${c2.w}px">${c2.k === "code" ? lvMeta.codeLabel : c2.t}</th>`).join("") + "<th title=\"地名/点位/高程 标注开关\">标注</th><th>来源</th><th></th></tr></thead><tbody>";
   const segByNo = new Map(((S.result && S.result.segments) || []).map(sg => [String(sg.no), sg]));
   S.table.forEach((r, i) => {
     const flash = S.__flashRow != null && r.no === S.__flashRow;
@@ -2236,10 +2246,41 @@ function undoDeletePoint(snap) {
 
 const COLOR_LV_META = {
   tz: { name: "土种", codeLabel: "土种编号", lvCn: "土种" },
-  ts: { name: "土属", codeLabel: "土属代码", lvCn: "土属" },
-  yl: { name: "亚类", codeLabel: "亚类代码", lvCn: "亚类" },
-  tl: { name: "土类", codeLabel: "土类代码", lvCn: "土类" },
+  ts: { name: "土属", codeLabel: "土属编号", lvCn: "土属" },
+  yl: { name: "亚类", codeLabel: "亚类编号", lvCn: "亚类" },
+  tl: { name: "土类", codeLabel: "土类编号", lvCn: "土类" },
 };
+const COLOR_LV_KEYS = ["tz", "ts", "yl", "tl"];
+function levelRecCode(r, lv) {
+  if (!r) return "";
+  return lv === "tl" ? (r.tl_code || "") : lv === "yl" ? (r.yl_code || "") : lv === "ts" ? (r.ts_code || "") : (r.code || "");
+}
+function colorLevelSelectHtml(id, curLv) {
+  const opts = [["tz", "土种（默认）"], ["ts", "土属（1~124）"], ["yl", "亚类（1~33）"], ["tl", "土类（1~14）"]];
+  return `<div class="row" title="设置表格色带、编号、对应名称行与地形表层的分类层级：土属按《土属编号》顺序编号，亚类/土类按分类排序编号">
+    <label>表格分类层级</label>
+    <select id="${id}" class="fill">
+      ${opts.map(([v, n]) => `<option value="${v}" ${(curLv || "tz") === v ? "selected" : ""}>${n}</option>`).join("")}
+    </select>
+  </div>`;
+}
+function syncRowsForColorLevel(rows, lv) {
+  if (!Array.isArray(rows)) return;
+  const meta = COLOR_LV_META[lv] || COLOR_LV_META.tz;
+  const codeRow = rows.find(r => r.key === "code");
+  if (codeRow) codeRow.label = meta.codeLabel;
+  COLOR_LV_KEYS.forEach(k => {
+    const rw = rows.find(r => r.key === k);
+    if (rw) rw.on = (k === lv);
+  });
+  const codeIdx = rows.findIndex(r => r.key === "code");
+  const lvIdx = rows.findIndex(r => r.key === lv);
+  if (codeIdx >= 0 && lvIdx >= 0 && lvIdx !== codeIdx + 1) {
+    const [lvRow] = rows.splice(lvIdx, 1);
+    const ins = rows.findIndex(r => r.key === "code") + 1;
+    rows.splice(ins, 0, lvRow);
+  }
+}
 function levelColorOf(tbl, lv, tz, ts, yl, tl) {
   const byLv = (tbl && tbl.colorByLevel) || {}, byNm = (tbl && tbl.colorByName) || {};
   const chain = lv === "tl" ? [["土类", tl]]
@@ -2254,6 +2295,11 @@ function levelColorOf(tbl, lv, tz, ts, yl, tl) {
   return "#cccccc";
 }
 function levelCodeRows(all, lv) {
+  const cmpCode = (a, b) => {
+    const na = Number(a.code), nb = Number(b.code);
+    if (Number.isFinite(na) && Number.isFinite(nb) && a.code !== "" && b.code !== "") return na - nb;
+    return String(a.code || "").localeCompare(String(b.code || ""), "zh-Hans-CN");
+  };
   if (lv === "tz") return all.map(r => ({ code: r.code, tl: r.tl, yl: r.yl, ts: r.ts, tz: r.tz }));
   const seen = new Set(), out = [];
   for (const r of all) {
@@ -2261,24 +2307,27 @@ function levelCodeRows(all, lv) {
     if (!key || seen.has(key)) continue;
     seen.add(key);
     out.push({
-      code: lv === "tl" ? (r.tl_code || "") : lv === "yl" ? (r.yl_code || "") : (r.ts_code || ""),
+      code: levelRecCode(r, lv),
       tl: r.tl, yl: lv === "tl" ? "" : r.yl, ts: (lv === "ts") ? r.ts : "", tz: "",
     });
   }
+  out.sort(cmpCode);
   return out;
 }
 function renderCodesTable() {
   const tbl = $("codesTable");
   if (!tbl) return;
   const lv = S.cfg.colorLevel || "tz", meta = COLOR_LV_META[lv] || COLOR_LV_META.tz;
+  const tabBtn = $("tabCodesBtn");
+  if (tabBtn) tabBtn.textContent = `${meta.name}编码表`;
   const useCounty = S.cfg.codeScheme === "county" && S.builtinCounty;
   const srcTbl = useCounty ? S.builtinCounty : S.builtin;
   const all = levelCodeRows(srcTbl.codes || [], lv);
   const q = ($("codeSearch")?.value || "").trim();
   const rows = all.filter(r => !q || [r.code, r.tz, r.ts, r.yl, r.tl].some(v => String(v || "").includes(q)));
-  const cols = lv === "tl" ? "<th>代码</th><th>色</th><th>土类</th>"
-    : lv === "yl" ? "<th>代码</th><th>色</th><th>土类</th><th>亚类</th>"
-    : lv === "ts" ? "<th>代码</th><th>色</th><th>土类</th><th>亚类</th><th>土属</th>"
+  const cols = lv === "tl" ? "<th>编号</th><th>色</th><th>土类</th>"
+    : lv === "yl" ? "<th>编号</th><th>色</th><th>土类</th><th>亚类</th>"
+    : lv === "ts" ? "<th>编号</th><th>色</th><th>土类</th><th>亚类</th><th>土属</th>"
     : "<th>编号</th><th>色</th><th>土类</th><th>亚类</th><th>土属</th><th>土种</th>";
   tbl.innerHTML = `<thead><tr>${cols}</tr></thead><tbody>`
     + rows.slice(0, 500).map(r => {
@@ -2309,7 +2358,7 @@ function applyState(snap) {
   const s = JSON.parse(snap);
   S.cfg = s.cfg;
   S.table = s.table;
-  buildSidebar(); renderPointsTable();
+  buildSidebar(); renderPointsTable(); renderCodesTable();
   if (S.result) renderFigure(S.result);
   computeDebounced();
   markDirty(true);
@@ -4566,7 +4615,9 @@ function renderFigure(res) {
       const sx0 = Math.max(left, xpx(sg.a_km)), sx1 = Math.min(right, xpx(sg.b_km));
       if (sx1 <= sx0 + 0.3) return;
       const rEl = el("rect", { x: sx0, y: sy, width: sx1 - sx0, height: sh, fill: sg.color || "#e2e8f0", stroke: "none" });
-      rEl.appendChild(el("title", {}, `${sg.tz || sg.tl || "无数据"}（${(+sg.a_km).toFixed(2)}–${(+sg.b_km).toFixed(2)} km）`));
+      const lvK = c.colorLevel || "tz";
+      const nmS = sg[lvK] || sg.tz || sg.tl || "无数据";
+      rEl.appendChild(el("title", {}, `${nmS}${sg.code ? " [" + sg.code + "]" : ""}（${(+sg.a_km).toFixed(2)}–${(+sg.b_km).toFixed(2)} km）`));
       gStrip.appendChild(rEl);
     });
     gStrip.appendChild(el("rect", { x: left, y: sy, width: axesW, height: sh, fill: "none", stroke: "#888", "stroke-width": 0.6 }));
@@ -6831,7 +6882,7 @@ async function applyProject(proj) {
   };
   await reload("soil", P.soil, P.soilLayer);
   if (P.dem) { S.dem.path = P.dem; S.dem.meta = await invoke("use_dem", { path: P.dem }); }
-  buildSidebar(); renderPointsTable();
+  buildSidebar(); renderPointsTable(); renderCodesTable();
   if (S.soil.meta && S.dem.meta) refreshMap();
   markDirty(false);
 }
@@ -6898,6 +6949,8 @@ function applyStyleTemplateObj(tpl) {
   if (tpl.decoStyle) c.deco = Object.assign(c.deco || decoDefaults(), tpl.decoStyle);
   pushUndo(snap);
   buildSidebar();
+  renderPointsTable();
+  renderCodesTable();
   if (S.result) { renderFigure(S.result); computeDebounced(); }
 }
 async function saveStyleTemplate() {
@@ -7102,14 +7155,15 @@ if (__bt) {
     const k = +bar.dataset.bandK;
     if (!Array.isArray(segsB) || !(k >= 0) || k >= segsB.length) return;
     segsB[k].text = __bt.value;
-    // 土种编号行：新编号 → 当前编码方案表 → 色带色同步（拆分改码后色带随之更新）
+    // 编号色带行：新编号 → 当前层级编码表 → 色带色同步（拆分改码后色带随之更新）
     if (bKey === "code") {
+      const lv = S.cfg.colorLevel || "tz";
       const useCounty = S.cfg.codeScheme === "county" && S.builtinCounty;
-      const tblCodes = useCounty ? S.builtinCounty.codes : (S.builtin.codes || []);
-      const tblColors = useCounty ? S.builtinCounty.colorByName : (S.builtin.colorByName || {});
-      const rec = tblCodes.find(r => String(r.code) === String(__bt.value).trim());
+      const srcTbl = useCounty ? S.builtinCounty : S.builtin;
+      const rowsLv = levelCodeRows(srcTbl.codes || [], lv);
+      const rec = rowsLv.find(r => String(r.code) === String(__bt.value).trim());
       if (rec) {
-        const col = tblColors[rec.tz] || tblColors[rec.tl];
+        const col = levelColorOf(srcTbl, lv, rec.tz, rec.ts, rec.yl, rec.tl);
         if (col) segsB[k].color = col;
       }
     }
@@ -7218,27 +7272,28 @@ async function loadBuiltin() {
     buildSidebar();
   } catch (e) { /* 未初始化时忽略 */ }
 }
-/* 色带层级切换：土种 ↔ 土属 ↔ 亚类 ↔ 土类（同步更新色带行标题、编码、着色、跨格合并与编码表） */
+/* 表格分类层级切换：土种 ↔ 土属 ↔ 亚类 ↔ 土类（同步色带行标题、顺序编号、层级色、对应名称行、底部表格与编码表） */
 async function applyColorLevel(v) {
   const lv = COLOR_LV_META[v] ? v : "tz";
+  const snap = snapshotState();
   S.cfg.colorLevel = lv;
-  const codeRow = (S.cfg.rows || []).find(r => r.key === "code");
-  if (codeRow) codeRow.label = COLOR_LV_META[lv].codeLabel;
+  syncRowsForColorLevel(S.cfg.rows, lv);
   (S.table || []).forEach(r => { if (r) r.code = ""; });   // 清空旧层级编号，由后端按新层级重算
   if (S.result && $("figure") && $("figure").__dragCtx) {
     await compute(true);
     S.cfg.rows.forEach(rw => {
-      if (rw.band && rw.key === "code") {
+      if (rw.band && (rw.key === "code" || COLOR_LV_KEYS.includes(rw.key))) {
         const sg = initBandSegs(rw);
         if (sg) { if (!S.cfg.rowBands) S.cfg.rowBands = {}; S.cfg.rowBands[rw.key] = sg; }
       }
     });
     renderFigure(S.result);
   }
+  renderPointsTable();
   renderCodesTable();
   buildSidebar();
-  markDirty(true);
-  log(`色带层级已切换为「${COLOR_LV_META[lv].name}」（${COLOR_LV_META[lv].codeLabel} + ${COLOR_LV_META[lv].name}级标准色带）`);
+  pushUndo(snap);
+  log(`表格分类层级已切换为「${COLOR_LV_META[lv].name}」（${COLOR_LV_META[lv].codeLabel} + ${COLOR_LV_META[lv].name}级色带）`);
 }
 /* 编码方案切换：全省统一 ↔ 区县重编（重算编号/颜色 → 拉方案表 → band 快照按新值序列重建） */
 async function applyCodeScheme(v) {

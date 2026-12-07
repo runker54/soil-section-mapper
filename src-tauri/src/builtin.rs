@@ -9,11 +9,11 @@ pub static COLORS_JSON: &str = include_str!("../resources/soil_colors.json");
 pub struct Builtin {
     /// 土种名 -> 编号
     pub code_by_tz: HashMap<String, String>,
-    /// 土属名 -> GB/T 17296-2009 土属代码
+    /// 土属名 -> 顺序编号（按土属编号表 1~124）
     pub code_by_ts: HashMap<String, String>,
-    /// 亚类名 -> GB/T 17296-2009 亚类代码
+    /// 亚类名 -> 顺序编号（按分类排序 1~33）
     pub code_by_yl: HashMap<String, String>,
-    /// 土类名 -> GB/T 17296-2009 土类代码
+    /// 土类名 -> 顺序编号（按分类排序 1~14）
     pub code_by_tl: HashMap<String, String>,
     /// 任意层级名称 -> 颜色（兜底）
     pub color_by_name: HashMap<String, String>,
@@ -42,11 +42,20 @@ pub fn build(codes: Value, colors: Value) -> Builtin {
             let (tz, cd) = (gs("tz"), gs("code"));
             if !tz.is_empty() && !cd.is_empty() { b.code_by_tz.insert(tz.to_string(), cd.to_string()); }
             let (ts, tsc) = (gs("ts"), gs("ts_code"));
-            if !ts.is_empty() && !tsc.is_empty() { b.code_by_ts.entry(ts.to_string()).or_insert_with(|| tsc.to_string()); }
+            if !ts.is_empty() {
+                let next = (b.code_by_ts.len() + 1).to_string();
+                b.code_by_ts.entry(ts.to_string()).or_insert_with(|| if tsc.is_empty() { next } else { tsc.to_string() });
+            }
             let (yl, ylc) = (gs("yl"), gs("yl_code"));
-            if !yl.is_empty() && !ylc.is_empty() { b.code_by_yl.entry(yl.to_string()).or_insert_with(|| ylc.to_string()); }
+            if !yl.is_empty() {
+                let next = (b.code_by_yl.len() + 1).to_string();
+                b.code_by_yl.entry(yl.to_string()).or_insert_with(|| if ylc.is_empty() { next } else { ylc.to_string() });
+            }
             let (tl, tlc) = (gs("tl"), gs("tl_code"));
-            if !tl.is_empty() && !tlc.is_empty() { b.code_by_tl.entry(tl.to_string()).or_insert_with(|| tlc.to_string()); }
+            if !tl.is_empty() {
+                let next = (b.code_by_tl.len() + 1).to_string();
+                b.code_by_tl.entry(tl.to_string()).or_insert_with(|| if tlc.is_empty() { next } else { tlc.to_string() });
+            }
         }
     }
     if let Some(arr) = b.colors.as_array() {

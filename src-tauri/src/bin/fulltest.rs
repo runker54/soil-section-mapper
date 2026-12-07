@@ -90,32 +90,56 @@ fn main() {
             && strip.iter().any(|r| !r["tz"].as_str().unwrap_or("").is_empty());
         ck!("沿线真实土壤带(soil_strip)", ok, &format!("{} 段，覆盖 0~{:.2} km", strip.len(), tot));
     }
-    // 色带层级切换：土属(ts) / 亚类(yl) / 土类(tl) 返回对应 GB/T 17296-2009 代码与层级色
+    // 色带层级切换：土属(ts, 1~124 按《土属编号.xlsx》) / 亚类(yl, 1~33) / 土类(tl, 1~14) 顺序数字编号与层级色
     {
-        let mut r_ts = json!({
+        let b0 = soil_section_studio::commands::blt(&st);
+        let ts_ref_ok = b0.code_of_level("ts", "", "硅质红壤", "", "").as_deref() == Some("1")
+            && b0.code_of_level("ts", "", "暗泥质酸性石质土", "", "").as_deref() == Some("64")
+            && b0.code_of_level("ts", "", "泥质酸性粗骨土", "", "").as_deref() == Some("66")
+            && b0.code_of_level("ts", "", "漂白粉泥田", "", "").as_deref() == Some("124")
+            && b0.code_of_level("tl", "", "", "", "粗骨土").as_deref() == Some("8")
+            && b0.code_of_level("tl", "", "", "", "石质土").as_deref() == Some("9")
+            && b0.code_of_level("yl", "", "", "漂洗水稻土", "").as_deref() == Some("33");
+        ck!("内置顺序编号(土属1~124/亚类1~33/土类1~14)", ts_ref_ok,
+            &format!("暗泥质酸性石质土={} 泥质酸性粗骨土={} 漂白粉泥田={}",
+                b0.code_of_level("ts", "", "暗泥质酸性石质土", "", "").unwrap_or_default(),
+                b0.code_of_level("ts", "", "泥质酸性粗骨土", "", "").unwrap_or_default(),
+                b0.code_of_level("ts", "", "漂白粉泥田", "", "").unwrap_or_default()));
+
+        let mut r_lv = json!({
             "sample_interval_m": 50.0, "smoothing": 5, "orientation": "high_left", "ve": null, "line_index": 0,
             "point_name_field": "地点名称", "point_no_field": "编号",
             "point_filter": {"mode": "field", "field": "线", "value": "1", "max_dist_m": 600.0},
             "zones": [], "points_override": [], "color_level": "ts"
         });
-        let res_ts = compute_impl(&mut st, r_ts.clone()).unwrap();
-        r_ts["color_level"] = json!("yl");
-        let res_yl = compute_impl(&mut st, r_ts).unwrap();
-        let ts_ok = res_ts["points"].as_array().unwrap().iter().all(|p| {
+        let res_ts = compute_impl(&mut st, r_lv.clone()).unwrap();
+        r_lv["color_level"] = json!("yl");
+        let res_yl = compute_impl(&mut st, r_lv.clone()).unwrap();
+        r_lv["color_level"] = json!("tl");
+        let res_tl = compute_impl(&mut st, r_lv.clone()).unwrap();
+        let in_range = |res_x: &serde_json::Value, hi: u32| res_x["points"].as_array().unwrap().iter().all(|p| {
             let c = p["code"].as_str().unwrap_or("");
-            c.len() >= 4 && p["color"].as_str().unwrap_or("").starts_with('#')
+            c.parse::<u32>().map(|n| n >= 1 && n <= hi).unwrap_or(false)
+                && p["color"].as_str().unwrap_or("").starts_with('#')
         });
-        let yl_ok = res_yl["points"].as_array().unwrap().iter().all(|p| {
-            let c = p["code"].as_str().unwrap_or("");
-            c.len() >= 3 && c.len() <= 5 && p["color"].as_str().unwrap_or("").starts_with('#')
-        });
-        let strip_fewer = res_yl["soil_strip"].as_array().unwrap().len() <= res_ts["soil_strip"].as_array().unwrap().len();
-        ck!("色带层级(土属/亚类代码与着色)", ts_ok && yl_ok && strip_fewer,
-            &format!("ts示例={} yl示例={} 土壤带 {}→{} 段",
+        let strip_mono = res_tl["soil_strip"].as_array().unwrap().len() <= res_yl["soil_strip"].as_array().unwrap().len()
+            && res_yl["soil_strip"].as_array().unwrap().len() <= res_ts["soil_strip"].as_array().unwrap().len();
+        // 区县重编下土属/亚类/土类保留全省顺序编号，仅按区县图斑面积调整梯度配色
+        r_lv["code_scheme"] = json!("county");
+        r_lv["color_level"] = json!("ts");
+        let res_ts_cty = compute_impl(&mut st, r_lv.clone()).unwrap();
+        let county_keep_prov = res_ts["points"].as_array().unwrap().iter()
+            .zip(res_ts_cty["points"].as_array().unwrap().iter())
+            .all(|(a, b)| a["code"] == b["code"]);
+        ck!("色带层级(土属/亚类/土类顺序编号+区县保号)",
+            in_range(&res_ts, 124) && in_range(&res_yl, 33) && in_range(&res_tl, 14) && strip_mono && county_keep_prov,
+            &format!("ts={} yl={} tl={} 土壤带 {}→{}→{} 段",
                 res_ts["points"][0]["code"].as_str().unwrap_or(""),
                 res_yl["points"][0]["code"].as_str().unwrap_or(""),
+                res_tl["points"][0]["code"].as_str().unwrap_or(""),
                 res_ts["soil_strip"].as_array().unwrap().len(),
-                res_yl["soil_strip"].as_array().unwrap().len()));
+                res_yl["soil_strip"].as_array().unwrap().len(),
+                res_tl["soil_strip"].as_array().unwrap().len()));
     }
 
     // 6 表格覆盖：改地名/海拔、删点、加点

@@ -60,15 +60,20 @@ pub fn blt(st: &AppState) -> &crate::builtin::Builtin {
 /// 面积小→浓（稀有小图斑最醒目，土壤图制图惯例）；土种数超出色标级数时相邻级间插值。
 fn build_county(soil: &VectorSrc, base: &crate::builtin::Builtin) -> crate::builtin::Builtin {
     use std::collections::HashMap;
-    let mut agg: HashMap<String, (String, f64)> = HashMap::new();
+    // tz -> (tl, yl, ts, area)
+    let mut agg: HashMap<String, (String, String, String, f64)> = HashMap::new();
     for f in soil.feats.iter() {
         let tz = f.attrs.get("TZ").cloned().unwrap_or_default();
         if tz.is_empty() { continue; }
         let tl = f.attrs.get("TL").cloned().unwrap_or_default();
+        let yl = f.attrs.get("YL").cloned().unwrap_or_default();
+        let ts = f.attrs.get("TS").cloned().unwrap_or_default();
         let area: f64 = f.attrs.get("MJ_M2").and_then(|v| v.trim().parse().ok()).unwrap_or(0.0);
-        let e = agg.entry(tz).or_insert((tl.clone(), 0.0));
-        e.1 += area;
+        let e = agg.entry(tz).or_insert((tl.clone(), yl.clone(), ts.clone(), 0.0));
+        e.3 += area;
         if e.0.is_empty() { e.0 = tl; }
+        if e.1.is_empty() { e.1 = yl; }
+        if e.2.is_empty() { e.2 = ts; }
     }
     if agg.is_empty() {
         return crate::builtin::build(json!([]), json!([]));
@@ -79,7 +84,11 @@ fn build_county(soil: &VectorSrc, base: &crate::builtin::Builtin) -> crate::buil
             r.get("tz").and_then(|v| v.as_str()).map(|tz| (tz.to_string(), i))
         }).collect()
     }).unwrap_or_default();
-    let mut list: Vec<(String, String, f64)> = agg.into_iter().map(|(tz, (tl, area))| (tz, tl, area)).collect();
+    // (tz, tl, yl, ts, area)
+    let mut list: Vec<(String, String, String, String, f64)> = agg
+        .into_iter()
+        .map(|(tz, (tl, yl, ts, area))| (tz, tl, yl, ts, area))
+        .collect();
     list.sort_by(|a, b| {
         let oa = order.get(&a.0).copied().unwrap_or(usize::MAX);
         let ob = order.get(&b.0).copied().unwrap_or(usize::MAX);
@@ -104,7 +113,7 @@ fn build_county(soil: &VectorSrc, base: &crate::builtin::Builtin) -> crate::buil
     let mut colors: Vec<Value> = Vec::new();
     for (tl, idxs) in &groups {
         let mut sorted = idxs.clone();
-        sorted.sort_by(|&a, &b| list[b].2.partial_cmp(&list[a].2).unwrap_or(std::cmp::Ordering::Equal));
+        sorted.sort_by(|&a, &b| list[b].4.partial_cmp(&list[a].4).unwrap_or(std::cmp::Ordering::Equal));
         let n = sorted.len();
         for (rank, &i) in sorted.iter().enumerate() {
             let col = crate::builtin::ramp_color(tl, rank, n)
@@ -136,12 +145,20 @@ fn build_county(soil: &VectorSrc, base: &crate::builtin::Builtin) -> crate::buil
     let mut codes = Vec::new();
     for (i, item) in list.iter().enumerate() {
         let rec = base.codes.as_array().and_then(|a| a.iter().find(|r| r.get("tz").and_then(|v| v.as_str()) == Some(item.0.as_str())));
-        let gv = |k: &str| rec.and_then(|r| r.get(k)).cloned().unwrap_or(json!(""));
+        let gv_str = |k: &str, fb: &str| {
+            let s = rec.and_then(|r| r.get(k)).and_then(|v| v.as_str()).unwrap_or("").trim();
+            if s.is_empty() { fb.to_string() } else { s.to_string() }
+        };
+        let yl = gv_str("yl", &item.2);
+        let ts = gv_str("ts", &item.3);
+        let tl_code = base.code_by_tl.get(&item.1).cloned().unwrap_or_default();
+        let yl_code = base.code_by_yl.get(&yl).cloned().unwrap_or_default();
+        let ts_code = base.code_by_ts.get(&ts).cloned().unwrap_or_default();
         codes.push(json!({
             "code": (i + 1).to_string(),
             "tz": item.0, "tl": item.1,
-            "yl": gv("yl"), "ts": gv("ts"),
-            "tl_code": gv("tl_code"), "yl_code": gv("yl_code"), "ts_code": gv("ts_code"),
+            "yl": yl, "ts": ts,
+            "tl_code": tl_code, "yl_code": yl_code, "ts_code": ts_code,
         }));
     }
     crate::builtin::build(json!(codes), json!(colors))
@@ -655,12 +672,12 @@ pub fn compute_impl(st: &mut AppState, req: Value) -> Result<Value, String> {
             }
             let code = s(r, "code");
             if !code.is_empty() { mm.code = code; }
-            let tz = s(r, "tz");
-            if !tz.is_empty() {
-                mm.tz = tz.clone();
-                let ts = s(r, "ts"); if !ts.is_empty() { mm.ts = ts; }
-                let yl = s(r, "yl"); if !yl.is_empty() { mm.yl = yl; }
-                let tl = s(r, "tl"); if !tl.is_empty() { mm.tl = tl; }
+            let (tz, ts, yl, tl) = (s(r, "tz"), s(r, "ts"), s(r, "yl"), s(r, "tl"));
+            if !tz.is_empty() || !ts.is_empty() || !yl.is_empty() || !tl.is_empty() {
+                if !tz.is_empty() { mm.tz = tz; }
+                if !ts.is_empty() { mm.ts = ts; }
+                if !yl.is_empty() { mm.yl = yl; }
+                if !tl.is_empty() { mm.tl = tl; }
                 mm.color = scheme_tbl.color_of_level(color_level, &mm.tz, &mm.ts, &mm.yl, &mm.tl);
                 if s(r, "code").is_empty() {
                     if let Some(c) = scheme_tbl.code_of_level(color_level, &mm.tz, &mm.ts, &mm.yl, &mm.tl) { mm.code = c; }
