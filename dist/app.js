@@ -5110,16 +5110,22 @@ function applyElevEdits(rawStations, edits, yBase) {
     return [km, Math.max(floorE, e0 + delta)];
   });
 }
-const FIG_SCULPT = { on: false, radPct: 8, hoverKm: null };
+const FIG_SCULPT = { on: false, radPct: 8, radKm: null, hoverKm: null };
 function sculptRadKm(res) {
+  if (FIG_SCULPT.radKm != null && isFinite(FIG_SCULPT.radKm) && FIG_SCULPT.radKm > 0) {
+    return Math.max(0.01, FIG_SCULPT.radKm);
+  }
   const tot = (res && res.total_km) || 10;
-  return Math.max(tot * ((FIG_SCULPT.radPct || 8) / 100), 0.05);
+  return Math.max(tot * ((FIG_SCULPT.radPct || 8) / 100), 0.01);
 }
-function syncSculptBar() {
-  const pct = FIG_SCULPT.radPct || 8;
+function syncSculptBar(skipKmInp = false) {
+  const tot = (S.result && S.result.total_km) || 10;
   const rKm = sculptRadKm(S.result);
-  if ($("sculptRadPct")) $("sculptRadPct").value = String(pct);
-  if ($("sculptRadTxt")) $("sculptRadTxt").textContent = `${pct}% (±${rKm.toFixed(2)} km)`;
+  const rawPct = tot > 0 ? (rKm / tot) * 100 : 8;
+  const sliderPct = Math.max(0.5, Math.min(100, Math.round(rawPct * 2) / 2));
+  if ($("sculptRadPct")) $("sculptRadPct").value = String(sliderPct);
+  if ($("sculptRadKm") && !skipKmInp) $("sculptRadKm").value = String(+(rKm.toFixed(rKm < 1 ? 2 : 2)));
+  if ($("sculptRadTxt")) $("sculptRadTxt").textContent = rawPct >= 100 ? "全程" : `${rawPct < 10 ? rawPct.toFixed(1).replace(/\.0$/, "") : Math.round(rawPct)}%`;
   if ($("sculptReset")) $("sculptReset").disabled = !(Array.isArray(S.cfg.elevEdits) && S.cfg.elevEdits.length);
 }
 function updateSculptGuide(svg, km) {
@@ -5321,7 +5327,10 @@ function bindDragEngine(svg) {
   svg.addEventListener("wheel", e => {
     if (!FIG_SCULPT.on || e.ctrlKey || e.metaKey) return;
     e.preventDefault();
-    FIG_SCULPT.radPct = Math.max(2, Math.min(30, (FIG_SCULPT.radPct || 8) + (e.deltaY < 0 ? 2 : -2)));
+    const tot = (S.result && S.result.total_km) || 10;
+    const cur = sculptRadKm(S.result);
+    const next = Math.max(0.02, Math.min(Math.max(tot * 2, 1), cur * (e.deltaY < 0 ? 1.18 : 1 / 1.18)));
+    FIG_SCULPT.radKm = +next.toFixed(next < 1 ? 2 : 2);
     syncSculptBar();
     if (FIG_SCULPT.hoverKm != null) updateSculptGuide(svg, FIG_SCULPT.hoverKm);
   }, { passive: false });
@@ -8100,11 +8109,30 @@ if ($("cellStartKm")) $("cellStartKm").onchange = e => { const i = +$("cellBar")
 if ($("cellEndKm")) $("cellEndKm").onchange = e => { const i = +$("cellBar").dataset.i; setBoundDirect(i + 1, +e.target.value); };
 $("cellBarClose").onclick = () => { S.cfg.cellSel = null; S.cfg.bandSel = null; if (FIG_SCULPT.on) setFigSculptMode(false); else hideCellBar(); if (S.result) renderFigure(S.result); };
 if ($("sculptRadPct")) $("sculptRadPct").oninput = e => {
-  FIG_SCULPT.radPct = Math.max(2, Math.min(30, +e.target.value || 8));
+  FIG_SCULPT.radPct = Math.max(0.5, Math.min(100, +e.target.value || 8));
+  FIG_SCULPT.radKm = null;
   syncSculptBar();
   const svg = $("figure");
   if (svg && FIG_SCULPT.hoverKm != null) updateSculptGuide(svg, FIG_SCULPT.hoverKm);
 };
+if ($("sculptRadKm")) {
+  const sk = $("sculptRadKm");
+  sk.oninput = () => {
+    const v = +sk.value;
+    if (!isFinite(v) || v < 0.01) return;
+    FIG_SCULPT.radKm = v;
+    syncSculptBar(true);
+    const svg = $("figure");
+    if (svg && FIG_SCULPT.hoverKm != null) updateSculptGuide(svg, FIG_SCULPT.hoverKm);
+  };
+  sk.onchange = () => {
+    const v = Math.max(0.01, +sk.value || 0.5);
+    FIG_SCULPT.radKm = v;
+    syncSculptBar(false);
+    const svg = $("figure");
+    if (svg && FIG_SCULPT.hoverKm != null) updateSculptGuide(svg, FIG_SCULPT.hoverKm);
+  };
+}
 if ($("sculptUndo")) $("sculptUndo").onclick = () => { doUndo(); syncSculptBar(); };
 if ($("sculptReset")) $("sculptReset").onclick = () => {
   if (!Array.isArray(S.cfg.elevEdits) || !S.cfg.elevEdits.length) return;
